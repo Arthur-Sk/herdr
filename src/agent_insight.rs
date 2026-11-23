@@ -222,9 +222,21 @@ pub(crate) fn parse_transcript_tail(
                 if entry.get("isMeta").and_then(serde_json::Value::as_bool) == Some(true) {
                     continue;
                 }
-                limit_decided = true;
+                if !says_nothing_of_the_limit(entry.get("message")) {
+                    limit_decided = true;
+                }
                 if !message_decided {
                     turn_open = true;
+                }
+            }
+            Some("system")
+                if !limit_decided
+                    && entry.get("subtype").and_then(serde_json::Value::as_str)
+                        == Some("local_command") =>
+            {
+                if let Some(limit) = command_limit(&entry, utc_offset_secs) {
+                    limit_decided = true;
+                    insight.limit = limit;
                 }
             }
             Some("system")
@@ -242,6 +254,42 @@ pub(crate) fn parse_transcript_tail(
         }
     }
     insight
+}
+
+/// Entries Claude Code writes as the person's while a limit stops the agent,
+/// with no call to the API behind them: a slash command and its output, a `!`
+/// shell command, a background task's notice (queued until the limit lifts).
+/// The newest of them says nothing of whether the limit still holds.
+const LIMIT_SILENT_PREFIXES: [&str; 6] = [
+    "<command-name>",
+    "<command-message>",
+    "<local-command-",
+    "<bash-input>",
+    "<bash-std",
+    "<task-notification>",
+];
+
+fn says_nothing_of_the_limit(message: Option<&serde_json::Value>) -> bool {
+    let text = message_text(message);
+    let text = text.trim_start();
+    LIMIT_SILENT_PREFIXES
+        .iter()
+        .any(|prefix| text.starts_with(prefix))
+}
+
+/// What a local command's output says of the limit: `/compact` failing on it
+/// ("Error during compaction: You've hit your 5-hour limit · resets 3:20pm")
+/// holds the agent, a successful `/login` lifts it. None for any other command.
+fn command_limit(entry: &serde_json::Value, utc_offset_secs: i64) -> Option<Option<LimitHit>> {
+    let content = entry.get("content").and_then(serde_json::Value::as_str)?;
+    if content.contains("<local-command-stderr>") {
+        let at = entry
+            .get("timestamp")
+            .and_then(serde_json::Value::as_str)
+            .and_then(parse_iso_timestamp);
+        return limit_from_text(content, at, utc_offset_secs).map(Some);
+    }
+    content.contains("Login successful").then_some(None)
 }
 
 fn message_text(message: Option<&serde_json::Value>) -> String {
@@ -940,6 +988,90 @@ mod tests {
             })
         );
         let insight = tail(&[reply("u1", "x", 1), error, prompt("продолжай")]);
+        assert_eq!(insight.limit, None);
+    }
+
+    fn local_command(content: &str) -> String {
+        line(serde_json::json!({
+            "type": "system",
+            "subtype": "local_command",
+            "timestamp": "2026-11-17T10:00:00.000Z",
+            "content": content,
+        }))
+    }
+
+    /// Seen on 2026-11-23: background agents reported in while the limit held
+    /// (Claude Code queued their notices without calling the API), then the
+    /// person ran /compact, which failed on the same limit. The row left the
+    /// limit group for idle.
+    #[test]
+    fn commands_and_queued_notices_keep_the_limit() {
+        let error = limit_error("You've hit your 5-hour limit · resets 3:20pm (Europe/Riga)");
+        let held = Some(LimitHit::Usage {
+            resets_at: Some(parse_iso_timestamp("2026-11-17T13:20:00.000Z").unwrap()),
+        });
+        let insight = parse_transcript_tail(
+            &[
+                reply("u1", "x", 1),
+                error,
+                prompt("<task-notification>\n<status>failed</status>\n</task-notification>"),
+                line(serde_json::json!({
+                    "type": "user", "isMeta": true,
+                    "message": {"content": "<local-command-caveat>The command below…</local-command-caveat>"},
+                })),
+                prompt(
+                    "<command-name>/compact</command-name>\n            <command-message>compact</command-message>",
+                ),
+                local_command(
+                    "<local-command-stderr>Error during compaction: You've hit your 5-hour limit · resets 3:20pm (Europe/Riga)</local-command-stderr>",
+                ),
+                prompt("<bash-input>ls</bash-input>"),
+                prompt("<bash-stdout>a</bash-stdout><bash-stderr></bash-stderr>"),
+            ]
+            .join("\n"),
+            false,
+            7200,
+        );
+        assert_eq!(insight.limit, held);
+    }
+
+    #[test]
+    fn a_command_that_ran_into_the_limit_holds_the_agent() {
+        let insight = tail(&[
+            reply("u1", "x", 1),
+            prompt("<command-name>/compact</command-name>"),
+            local_command(
+                "<local-command-stderr>Error during compaction: You've hit your weekly limit · resets Nov 20, 3pm (Europe/Riga)</local-command-stderr>",
+            ),
+        ]);
+        assert_eq!(
+            insight.limit,
+            Some(LimitHit::Usage {
+                resets_at: Some(parse_iso_timestamp("2026-11-20T15:00:00.000Z").unwrap()),
+            })
+        );
+        // Other commands say nothing either way.
+        let insight = tail(&[
+            reply("u1", "x", 1),
+            limit_error("You've hit your session limit · resets 11am"),
+            local_command("<local-command-stdout>Set model to Opus</local-command-stdout>"),
+        ]);
+        assert!(matches!(insight.limit, Some(LimitHit::Usage { .. })));
+    }
+
+    #[test]
+    fn a_login_lifts_an_expired_login() {
+        let expired = limit_error("Login reached its time limit · Please run /login");
+        assert_eq!(
+            tail(&[reply("u1", "x", 1), expired.clone()]).limit,
+            Some(LimitHit::Login)
+        );
+        let insight = tail(&[
+            reply("u1", "x", 1),
+            expired,
+            local_command("<command-name>/login</command-name>"),
+            local_command("<local-command-stdout>Login successful</local-command-stdout>"),
+        ]);
         assert_eq!(insight.limit, None);
     }
 
