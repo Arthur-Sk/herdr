@@ -248,7 +248,62 @@ pub struct AgentInfo {
     pub cwd: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub foreground_cwd: Option<String>,
+    /// What a Claude agent's transcript says about where it stopped (fork).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub insight: Option<AgentInsightInfo>,
+    /// The pane's TODO mark; omitted when it has none (fork).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub todo: Option<PaneTodoInfo>,
     pub revision: u64,
+}
+
+/// Read-only facts the server reads from a Claude session's transcript tail.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AgentInsightInfo {
+    /// The agent stopped on a message that asks the person something, and the
+    /// question was not dismissed.
+    pub waiting_for_human: bool,
+    /// The end of the agent's last message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub excerpt: Option<String>,
+    /// A limit that holds the stopped agent now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<AgentInsightLimit>,
+    /// The command the agent runs under: `claude` or `claude-<id>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login: Option<String>,
+    /// Tokens in the context window after the last reply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_tokens: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// The argv that resumes the session under its login.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume_argv: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AgentInsightLimit {
+    pub kind: AgentInsightLimitKind,
+    /// When a usage limit lifts, in Unix seconds; omitted when unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resets_at: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AgentInsightLimitKind {
+    /// A usage limit of the login.
+    Usage,
+    /// The login expired and needs `/login`.
+    Login,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct PaneTodoInfo {
+    /// When the reminder fires, in Unix seconds; omitted when none is set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remind_at: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]

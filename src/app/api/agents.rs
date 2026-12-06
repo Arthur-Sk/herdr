@@ -949,4 +949,126 @@ mod tests {
             );
         }
     }
+
+    /// `agent.get` for the test agent after `configure` set up its terminal.
+    fn agent_json(
+        app: &mut App,
+        configure: impl FnOnce(&mut crate::terminal::TerminalState),
+    ) -> serde_json::Value {
+        let pane_id = app.state.workspaces[0].tabs[0].root_pane;
+        let terminal_id = app.state.workspaces[0].tabs[0].panes[&pane_id]
+            .attached_terminal_id
+            .clone();
+        configure(app.state.terminals.get_mut(&terminal_id).unwrap());
+        let response = app.handle_agent_get(
+            "req".into(),
+            AgentTarget {
+                target: app.public_pane_id(0, pane_id).unwrap(),
+            },
+        );
+        let mut response = serde_json::from_str::<serde_json::Value>(&response).unwrap();
+        response["result"]["agent"].take()
+    }
+
+    fn claude_insight(
+        asks: bool,
+        limit: Option<crate::agent_insight::LimitHit>,
+    ) -> crate::agent_insight::AgentInsightState {
+        crate::agent_insight::AgentInsightState {
+            session_id: Some("session".into()),
+            insight: crate::agent_insight::TranscriptInsight {
+                last_message: Some(crate::agent_insight::LastMessage {
+                    uuid: "a1".into(),
+                    excerpt: "Merge now?".into(),
+                    asks,
+                }),
+                context_tokens: Some(1_000),
+                model: Some("claude-opus-5-5".into()),
+                limit,
+            },
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn agent_get_fills_an_unknown_reset_from_the_status_line_and_shows_a_bare_todo() {
+        let resets_at = crate::pane_todo::unix_now() + 3_600;
+        let agent = agent_json(&mut app_with_agent(), |terminal| {
+            terminal.set_detected_state(Some(Agent::Claude), AgentState::Idle);
+            terminal.insight = claude_insight(
+                false,
+                Some(crate::agent_insight::LimitHit::Usage { resets_at: None }),
+            );
+            terminal.insight.usage = Some(crate::agent_insight::UsageRecord {
+                five_hour_resets_at: Some(resets_at),
+                ..Default::default()
+            });
+            terminal.todo = Some(crate::terminal::TerminalTodo { remind_at: None });
+        });
+
+        assert_eq!(
+            agent["insight"],
+            serde_json::json!({
+                "waiting_for_human": false,
+                "excerpt": "Merge now?",
+                "limit": { "kind": "usage", "resets_at": resets_at },
+                "context_tokens": 1_000,
+                "model": "claude-opus-5-5",
+            })
+        );
+        assert_eq!(agent["todo"], serde_json::json!({}));
+    }
+
+    #[test]
+    fn agent_get_reports_an_expired_login_without_a_reset() {
+        let agent = agent_json(&mut app_with_agent(), |terminal| {
+            terminal.set_detected_state(Some(Agent::Claude), AgentState::Idle);
+            terminal.insight = claude_insight(true, Some(crate::agent_insight::LimitHit::Login));
+        });
+
+        assert_eq!(agent["insight"]["waiting_for_human"], true);
+        assert_eq!(
+            agent["insight"]["limit"],
+            serde_json::json!({ "kind": "login" })
+        );
+    }
+
+    #[test]
+    fn a_working_agent_neither_waits_for_the_person_nor_is_held_by_a_limit() {
+        let agent = agent_json(&mut app_with_agent(), |terminal| {
+            terminal.set_detected_state(Some(Agent::Claude), AgentState::Working);
+            terminal.insight = claude_insight(true, Some(crate::agent_insight::LimitHit::Login));
+        });
+
+        assert_eq!(agent["insight"]["waiting_for_human"], false);
+        assert!(agent["insight"].get("limit").is_none(), "{agent}");
+    }
+
+    #[test]
+    fn a_dismissed_question_and_a_lifted_limit_are_not_reported() {
+        let agent = agent_json(&mut app_with_agent(), |terminal| {
+            terminal.set_detected_state(Some(Agent::Claude), AgentState::Idle);
+            terminal.insight = claude_insight(
+                true,
+                Some(crate::agent_insight::LimitHit::Usage {
+                    resets_at: Some(crate::pane_todo::unix_now() - 60),
+                }),
+            );
+            terminal.insight.dismissed_question = Some("a1".into());
+        });
+
+        assert_eq!(agent["insight"]["waiting_for_human"], false);
+        assert!(agent["insight"].get("limit").is_none(), "{agent}");
+    }
+
+    #[test]
+    fn an_agent_without_a_claude_session_or_mark_reports_neither() {
+        let agent = agent_json(&mut app_with_agent(), |terminal| {
+            terminal.set_detected_state(Some(Agent::Pi), AgentState::Idle);
+        });
+
+        assert_eq!(agent["agent"], "pi");
+        assert!(agent.get("insight").is_none(), "{agent}");
+        assert!(agent.get("todo").is_none(), "{agent}");
+    }
 }

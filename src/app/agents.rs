@@ -402,6 +402,10 @@ impl App {
             completion_seq: terminal.last_agent_completion_seq,
             cwd: pane.cwd,
             foreground_cwd: pane.foreground_cwd,
+            insight: super::agent_insight::agent_insight_info(terminal),
+            todo: terminal.todo.map(|todo| crate::api::schema::PaneTodoInfo {
+                remind_at: todo.remind_at,
+            }),
             revision: pane.revision,
         })
     }

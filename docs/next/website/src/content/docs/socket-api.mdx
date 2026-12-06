@@ -722,6 +722,25 @@ If no native session reference is stored, the field is omitted.
 
 `pane.get`, `pane.list`, `agent.get`, and `agent.list` also expose `foreground_cwd` when Herdr can resolve the cwd of the process currently controlling the pane PTY. The existing `cwd` field remains the pane/workspace cwd used for labels, follow-cwd behavior, and restored session state.
 
+`agent.get`, `agent.list`, and the `agents` of `session.snapshot` expose a read-only `insight` object for Claude agents with a known session, read from the tail of the session's transcript every few seconds, and a `todo` object when the pane carries a TODO mark set with `pane.todo.set`:
+
+```json
+{
+  "insight": {
+    "waiting_for_human": true,
+    "excerpt": "Ready. Should I merge now?",
+    "limit": { "kind": "usage", "resets_at": 1781043522 },
+    "login": "claude-cc",
+    "context_tokens": 212000,
+    "model": "claude-opus-5-5",
+    "resume_argv": ["claude-cc", "--resume", "..."]
+  },
+  "todo": { "remind_at": 1781047122 }
+}
+```
+
+`waiting_for_human` is true when the agent stopped on a message that asks the person something and the question was not dismissed. `limit` is present while a limit holds the stopped agent: `kind` is `usage`, with `resets_at` in Unix seconds when known, or `login` when the login expired. `login` is the command the agent runs under (`claude` or `claude-<id>`), and `resume_argv` resumes the session under it. A working agent reports `waiting_for_human: false` and no `limit`. Fields Herdr does not know are omitted, as is `insight` for other agents. `todo` is omitted when the pane has no TODO mark, and `remind_at` when the mark has no reminder.
+
 `PaneInfo` and `AgentInfo` expose optional `terminal_title` and `terminal_title_stripped` fields. `terminal_title` is the latest OSC 0/2 title after safety normalization. `terminal_title_stripped` removes one recognized leading activity or spinner glyph and following whitespace. These server-owned values are ephemeral across a cold restart and are independent of the metadata `title` and semantic agent state.
 
 Use `pane.report_metadata` when a user hook wants to customize presentation without taking over lifecycle state from a Herdr integration.

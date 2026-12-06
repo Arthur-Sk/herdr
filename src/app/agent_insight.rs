@@ -7,7 +7,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use super::App;
-use crate::agent_insight::{AgentInsightState, LoginStatus};
+use crate::agent_insight::{AgentInsightState, LimitHit, LoginStatus};
+use crate::api::schema::{AgentInsightInfo, AgentInsightLimit, AgentInsightLimitKind};
 
 const REFRESH_EVERY: Duration = Duration::from_secs(2);
 /// While an asked-for exit or a continue waits, the server checks this often.
@@ -231,18 +232,7 @@ impl App {
         if let Some(model) = &found.model {
             tokens.push((insight::MODEL_TOKEN.to_owned(), model.clone()));
         }
-        if let Some(hit) = found
-            .limit
-            .filter(|hit| hit.holds_at(crate::pane_todo::unix_now()))
-        {
-            let hit = match hit {
-                crate::agent_insight::LimitHit::Usage { resets_at: None } => {
-                    crate::agent_insight::LimitHit::Usage {
-                        resets_at: state.usage.and_then(|usage| usage.five_hour_resets_at),
-                    }
-                }
-                hit => hit,
-            };
+        if let Some(hit) = holding_limit(state) {
             tokens.push((insight::LIMIT_TOKEN.to_owned(), hit.token_value()));
             if state.continue_text.is_some() {
                 tokens.push((insight::CONTINUE_TOKEN.to_owned(), "1".to_owned()));
@@ -264,6 +254,55 @@ pub(crate) fn terminal_login(terminal: &crate::terminal::TerminalState) -> Optio
     terminal
         .reported_resume()
         .and_then(|resume| crate::agent_insight::login_of_argv(&resume.argv))
+}
+
+/// A limit that holds the agent now; a usage limit without a reset time takes
+/// the five-hour reset its status line recorded.
+fn holding_limit(state: &AgentInsightState) -> Option<LimitHit> {
+    let hit = state
+        .insight
+        .limit
+        .filter(|hit| hit.holds_at(crate::pane_todo::unix_now()))?;
+    Some(match hit {
+        LimitHit::Usage { resets_at: None } => LimitHit::Usage {
+            resets_at: state.usage.and_then(|usage| usage.five_hour_resets_at),
+        },
+        hit => hit,
+    })
+}
+
+/// What the API reports of a Claude agent's transcript. As in the sidebar, a
+/// working agent neither waits for the person nor is held by a limit.
+pub(crate) fn agent_insight_info(
+    terminal: &crate::terminal::TerminalState,
+) -> Option<AgentInsightInfo> {
+    let state = &terminal.insight;
+    state.session_id.as_ref()?;
+    let working = terminal.state == crate::detect::AgentState::Working;
+    Some(AgentInsightInfo {
+        waiting_for_human: !working && state.open_question().is_some(),
+        excerpt: state
+            .insight
+            .last_message
+            .as_ref()
+            .map(|message| message.excerpt.clone()),
+        limit: holding_limit(state)
+            .filter(|_| !working)
+            .map(|hit| match hit {
+                LimitHit::Usage { resets_at } => AgentInsightLimit {
+                    kind: AgentInsightLimitKind::Usage,
+                    resets_at,
+                },
+                LimitHit::Login => AgentInsightLimit {
+                    kind: AgentInsightLimitKind::Login,
+                    resets_at: None,
+                },
+            }),
+        login: terminal_login(terminal).map(str::to_owned),
+        context_tokens: state.insight.context_tokens,
+        model: state.insight.model.clone(),
+        resume_argv: terminal.reported_resume().map(|resume| resume.argv.clone()),
+    })
 }
 
 fn refresh_terminal(

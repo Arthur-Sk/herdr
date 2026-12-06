@@ -2,7 +2,8 @@
 //! its last message asks the person something, how full its context is, which
 //! model answered, and a usage limit it ran into. The server reads the tail of
 //! the session's JSONL transcript and hands the result to the TUI as reserved
-//! agent tokens, so the frozen client-shell codec is unchanged.
+//! agent tokens, so the frozen client-shell codec is unchanged, and to API
+//! clients as `AgentInfo.insight`.
 //!
 //! Also here: the Claude logins this machine has (`~/.claude` and every
 //! `~/.claude-<id>` with credentials, run as `claude` / `claude-<id>`) and what

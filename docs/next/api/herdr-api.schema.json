@@ -6790,6 +6790,17 @@
                 "null"
               ]
             },
+            "insight": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/AgentInsightInfo"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "What a Claude agent's transcript says about where it stopped (fork)."
+            },
             "interactive_ready": {
               "type": "boolean"
             },
@@ -6849,6 +6860,17 @@
                 "null"
               ]
             },
+            "todo": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/PaneTodoInfo"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The pane's TODO mark; omitted when it has none (fork)."
+            },
             "tokens": {
               "additionalProperties": {
                 "type": "string"
@@ -6873,6 +6895,103 @@
             "revision"
           ],
           "type": "object"
+        },
+        "AgentInsightInfo": {
+          "description": "Read-only facts the server reads from a Claude session's transcript tail.",
+          "properties": {
+            "context_tokens": {
+              "description": "Tokens in the context window after the last reply.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "excerpt": {
+              "description": "The end of the agent's last message.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "limit": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/AgentInsightLimit"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A limit that holds the stopped agent now."
+            },
+            "login": {
+              "description": "The command the agent runs under: `claude` or `claude-<id>`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "model": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "resume_argv": {
+              "description": "The argv that resumes the session under its login.",
+              "items": {
+                "type": "string"
+              },
+              "type": [
+                "array",
+                "null"
+              ]
+            },
+            "waiting_for_human": {
+              "description": "The agent stopped on a message that asks the person something, and the\nquestion was not dismissed.",
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "waiting_for_human"
+          ],
+          "type": "object"
+        },
+        "AgentInsightLimit": {
+          "properties": {
+            "kind": {
+              "$ref": "#/schemas/success_response/$defs/AgentInsightLimitKind"
+            },
+            "resets_at": {
+              "description": "When a usage limit lifts, in Unix seconds; omitted when unknown.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        "AgentInsightLimitKind": {
+          "oneOf": [
+            {
+              "const": "usage",
+              "description": "A usage limit of the login.",
+              "type": "string"
+            },
+            {
+              "const": "login",
+              "description": "The login expired and needs `/login`.",
+              "type": "string"
+            }
+          ]
         },
         "AgentManifestInfo": {
           "properties": {
@@ -8765,6 +8884,20 @@
             "start",
             "end"
           ],
+          "type": "object"
+        },
+        "PaneTodoInfo": {
+          "properties": {
+            "remind_at": {
+              "description": "When the reminder fires, in Unix seconds; omitted when none is set.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
           "type": "object"
         },
         "PaneZoomReason": {

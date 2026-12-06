@@ -8100,6 +8100,125 @@ fn claude_session_report_brings_the_transcript_question_to_the_row() {
     );
 }
 
+fn api_result(server: &mut HeadlessServer, method: api::schema::Method) -> serde_json::Value {
+    let (respond_to, response_rx) = std::sync::mpsc::channel();
+    server.handle_api_request_with_shutdown_check(api::ApiRequestMessage {
+        request: api::schema::Request {
+            id: "api-result".into(),
+            method,
+        },
+        respond_to,
+        response_write_complete: None,
+    });
+    let response = response_rx
+        .recv_timeout(Duration::from_millis(100))
+        .unwrap();
+    let mut response = serde_json::from_str::<serde_json::Value>(&response).unwrap();
+    assert!(response.get("error").is_none(), "{response}");
+    response["result"].take()
+}
+
+/// What the transcript says and the TODO mark reach API clients through
+/// agent.get, agent.list and session.snapshot.
+#[test]
+fn claude_insight_and_todo_are_read_through_the_agent_api() {
+    let (writer, _control_rx, _render_rx) = test_client_writer();
+    let (mut server, pane_id) = completion_guard_server(writer);
+    let public_pane_id = server.app.public_pane_id(0, pane_id).unwrap();
+    server.handle_internal_event_with_forwarding(AppEvent::AgentProcessDetected {
+        pane_id,
+        agent: crate::detect::Agent::Claude,
+        observed_at: Instant::now(),
+    });
+    let transcript = std::env::temp_dir().join(format!(
+        "herdr-insight-{}-{}.jsonl",
+        std::process::id(),
+        line!()
+    ));
+    std::fs::write(
+        &transcript,
+        concat!(
+            r#"{"type":"user","uuid":"u1","message":{"role":"user","content":"merge it?"}}"#,
+            "\n",
+            r#"{"type":"assistant","uuid":"a1","message":{"model":"claude-opus-5-5","content":[{"type":"text","text":"Ready. Should I merge now?"}],"usage":{"input_tokens":5,"cache_read_input_tokens":210000,"output_tokens":20}}}"#,
+            "\n"
+        ),
+    )
+    .unwrap();
+    let resume_argv = vec![
+        "claude-cc".to_owned(),
+        "--resume".to_owned(),
+        "session-api".to_owned(),
+    ];
+    completion_guard_api_report(
+        &mut server,
+        api::schema::Method::PaneReportAgentSession(api::schema::PaneReportAgentSessionParams {
+            pane_id: public_pane_id.clone(),
+            source: "herdr:claude".into(),
+            agent: "claude".into(),
+            seq: None,
+            agent_session_id: Some("session-api".into()),
+            agent_session_path: Some(transcript.display().to_string()),
+            session_start_source: None,
+            resume_argv: Some(resume_argv.clone()),
+        }),
+    );
+    assert!(server
+        .app
+        .refresh_agent_insights(Instant::now() + Duration::from_secs(1)));
+    std::fs::remove_file(&transcript).ok();
+    let remind_at = 4_102_444_800;
+    api_result(
+        &mut server,
+        api::schema::Method::PaneTodoSet(api::schema::PaneTodoSetParams {
+            pane_id: public_pane_id.clone(),
+            todo: true,
+            remind_at: Some(remind_at),
+        }),
+    );
+
+    let get = api_result(
+        &mut server,
+        api::schema::Method::AgentGet(api::schema::AgentTarget {
+            target: public_pane_id.clone(),
+        }),
+    );
+    let list = api_result(
+        &mut server,
+        api::schema::Method::AgentList(Default::default()),
+    );
+    let snapshot = api_result(
+        &mut server,
+        api::schema::Method::SessionSnapshot(Default::default()),
+    );
+    let of_pane = |agents: &serde_json::Value| {
+        agents
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|agent| agent["pane_id"] == public_pane_id.as_str())
+            .cloned()
+            .unwrap()
+    };
+    for agent in [
+        get["agent"].clone(),
+        of_pane(&list["agents"]),
+        of_pane(&snapshot["snapshot"]["agents"]),
+    ] {
+        let insight = &agent["insight"];
+        assert_eq!(insight["waiting_for_human"], true, "{agent}");
+        assert!(insight["excerpt"]
+            .as_str()
+            .is_some_and(|excerpt| excerpt.ends_with("Should I merge now?")));
+        assert_eq!(insight["login"], "claude-cc");
+        assert_eq!(insight["context_tokens"], 210_025);
+        assert_eq!(insight["model"], "claude-opus-5-5");
+        assert_eq!(insight["resume_argv"], serde_json::json!(resume_argv));
+        assert!(insight.get("limit").is_none(), "{insight}");
+        assert_eq!(agent["todo"], serde_json::json!({ "remind_at": remind_at }));
+    }
+}
+
 fn completion_guard_notifications(
     server: &mut HeadlessServer,
     receiver: &std::sync::mpsc::Receiver<Vec<u8>>,
