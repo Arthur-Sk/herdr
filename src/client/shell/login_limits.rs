@@ -1,7 +1,8 @@
-//! The logins at the top of the sidebar: a table with a line per Claude login
-//! that has a live agent, its five-hour and weekly usage and when each
-//! resets, under a dim header naming the columns. The server reports the
-//! logins with every Claude agent (`crate::agent_insight::LOGINS_TOKEN`).
+//! The logins in the pinned section of the sidebar: a table with a line per
+//! Claude login that has a live agent, its five-hour and weekly usage and
+//! when each resets, under a dim header naming the columns. The server
+//! reports the logins with every Claude agent
+//! (`crate::agent_insight::LOGINS_TOKEN`).
 //!
 //! ```text
 //!              5ч  сброс   нед  сброс
@@ -364,42 +365,58 @@ fn style(tone: Tone, config: &ClientShellConfig) -> Style {
     }
 }
 
-/// Draws the logins' table from the top of `area` and returns how many lines
-/// it takes. Short of lines, the header goes first.
-pub(super) fn render_login_limits(
-    buffer: &mut Buffer,
-    area: Rect,
-    snapshot: &ClientShellSnapshot,
-    config: &ClientShellConfig,
-) -> u16 {
-    let logins = shown_logins(super::agent_insight_view::login_statuses(&snapshot.agents));
-    let lines = fitting_lines(
-        &logins,
-        area.width as usize,
-        crate::pane_todo::unix_now(),
-        crate::pane_todo::cached_local_utc_offset_secs(),
-    );
-    let header = usize::from(lines.len() > area.height as usize);
-    let shown = lines.len().saturating_sub(header).min(area.height as usize);
-    for (index, line) in lines.iter().skip(header).take(shown).enumerate() {
-        let y = area.y + index as u16;
-        let mut x = area.x;
-        for piece in line {
-            if x >= area.right() {
-                break;
-            }
-            put_text(
-                buffer,
-                x,
-                y,
-                area.right() - x,
-                &piece.text,
-                style(piece.tone, config),
-            );
-            x = x.saturating_add(display_width(&piece.text));
+/// The logins' table fitted to a sidebar's width, measured before it is
+/// drawn.
+pub(super) struct LoginTable {
+    lines: Vec<Vec<Piece>>,
+}
+
+impl LoginTable {
+    pub(super) fn of(snapshot: &ClientShellSnapshot, width: u16) -> Self {
+        let logins = shown_logins(super::agent_insight_view::login_statuses(&snapshot.agents));
+        Self {
+            lines: fitting_lines(
+                &logins,
+                width as usize,
+                crate::pane_todo::unix_now(),
+                crate::pane_todo::cached_local_utc_offset_secs(),
+            ),
         }
     }
-    shown as u16
+
+    /// The lines it shows in at most `max`: short of lines, the header goes
+    /// first.
+    fn shown(&self, max: u16) -> &[Vec<Piece>] {
+        let header = usize::from(self.lines.len() > max as usize);
+        let shown = self.lines.len().saturating_sub(header).min(max as usize);
+        &self.lines[header..header + shown]
+    }
+
+    pub(super) fn height(&self, max: u16) -> u16 {
+        self.shown(max).len() as u16
+    }
+
+    /// Draws the table from the top of `area`.
+    pub(super) fn render(&self, buffer: &mut Buffer, area: Rect, config: &ClientShellConfig) {
+        for (index, line) in self.shown(area.height).iter().enumerate() {
+            let y = area.y + index as u16;
+            let mut x = area.x;
+            for piece in line {
+                if x >= area.right() {
+                    break;
+                }
+                put_text(
+                    buffer,
+                    x,
+                    y,
+                    area.right() - x,
+                    &piece.text,
+                    style(piece.tone, config),
+                );
+                x = x.saturating_add(display_width(&piece.text));
+            }
+        }
+    }
 }
 
 #[cfg(test)]

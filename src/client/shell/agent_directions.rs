@@ -1,6 +1,6 @@
 //! The views of the agents list that group agents by the labels their session
 //! carries (see `crate::agent_labels`): by `group` as a tree ("directions") or
-//! by `layer` ("layers"). The agents at the top of the sidebar stay out of the
+//! by `layer` ("layers"). The agents in the pinned section stay out of the
 //! groups (see `agent_pins`). Inside a group the agents that need the
 //! person come first, then the working ones, then the idle ones; a lead comes
 //! first among agents in the same state. Agents without the label go last.
@@ -169,7 +169,7 @@ impl<'a> Node<'a> {
 }
 
 /// The groups of a view, sorted, with the agents that match the filter and do
-/// not stand at the top of the sidebar; the group of agents without the label
+/// not stand in the pinned section; the group of agents without the label
 /// last.
 fn groups<'a>(
     snapshot: &'a ClientShellSnapshot,
@@ -179,9 +179,9 @@ fn groups<'a>(
     let prefix = key_prefix(view);
     let mut root = Node::new(String::new(), prefix.to_owned());
     let mut unlabeled = Node::new(UNLABELED.to_owned(), format!("{prefix}~"));
-    let top = super::agent_pins::top_agents(snapshot);
+    let pinned = super::agent_pins::section_agents(snapshot);
     for agent in &snapshot.agents {
-        if top.contains(&agent.pane_id) {
+        if pinned.contains(&agent.pane_id) {
             continue;
         }
         let labels = labels_of(agent);
@@ -326,8 +326,8 @@ fn push_order(node: &Node<'_>, order: &mut Vec<String>) {
 }
 
 /// An agent row of these views: "name · role" over "login · waits 2h · tab";
-/// at the top of the sidebar (`one_line`) "name · login" alone, the state
-/// left to the icon.
+/// in the pinned section (`one_line`) "name · login" alone, the state left to
+/// the icon.
 pub(super) fn labelled_agent_row(
     snapshot: &ClientShellSnapshot,
     pane_id: &str,

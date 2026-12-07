@@ -1,7 +1,7 @@
-//! The agents that stand at the top of the sidebar: the head, which the labels
-//! of its session pin (see `crate::agent_labels`), then the agents a person
-//! pinned (see `crate::agent_pin`) in the order they were pinned. Every view of
-//! the agents list leaves them out, so none shows twice.
+//! The agents in the pinned section at the bottom of the sidebar: the head,
+//! which the labels of its session pin (see `crate::agent_labels`), then the
+//! agents a person pinned (see `crate::agent_pin`) in the order they were
+//! pinned. Every view of the agents list leaves them out, so none shows twice.
 
 use crate::protocol::ClientShellAgent;
 
@@ -45,8 +45,8 @@ pub(super) fn pinned_agents(snapshot: &ClientShellSnapshot) -> Vec<String> {
         .collect()
 }
 
-/// Every agent at the top of the sidebar, head first.
-pub(super) fn top_agents(snapshot: &ClientShellSnapshot) -> Vec<String> {
+/// Every agent in the pinned section, head first.
+pub(super) fn section_agents(snapshot: &ClientShellSnapshot) -> Vec<String> {
     head_agent(snapshot)
         .map(|agent| agent.pane_id.clone())
         .into_iter()
@@ -93,7 +93,7 @@ mod tests {
             agent("w1:p4", &[(crate::agent_pin::PIN_TOKEN, "1")]),
             agent("w1:p5", &[("herdr.label.pin", "1")]),
         ];
-        assert_eq!(top_agents(&snapshot), ["w1:p3", "w1:p4", "w1:p1"]);
+        assert_eq!(section_agents(&snapshot), ["w1:p3", "w1:p4", "w1:p1"]);
         assert_eq!(pinned_by_person(&snapshot), ["w1:p4", "w1:p1", "w1:p3"]);
     }
 }

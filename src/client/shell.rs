@@ -39,7 +39,7 @@ mod preferences;
 mod render;
 mod scroll;
 mod settings;
-mod sidebar_top;
+mod sidebar_pinned;
 mod state;
 mod surface_patch;
 mod text_editor;

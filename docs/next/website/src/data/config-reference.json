@@ -635,7 +635,7 @@
           "key": "keys.toggle_agent_pin",
           "type": "keybinding",
           "default": "\"prefix+shift+a\"",
-          "description": "Pin the focused agent at the top of the sidebar, or unpin it."
+          "description": "Pin the focused agent at the bottom of the sidebar, or unpin it."
         },
         {
           "key": "keys.focus_agent",

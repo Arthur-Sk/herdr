@@ -1223,8 +1223,8 @@ pub(super) fn waiting_agent_order(snapshot: &ClientShellSnapshot) -> Vec<String>
         .collect()
 }
 
-/// The agents list of a sidebar with folders, without the agents at the top
-/// of the sidebar (see `agent_pins`): the folder tree (agents in their spaces'
+/// The agents list of a sidebar with folders, without the agents in the
+/// pinned section (see `agent_pins`): the folder tree (agents in their spaces'
 /// order inside each folder); sorted by priority, everyone in the groups
 /// question, limit, done, working, idle and other; or the groups of the
 /// agents' labels (see `agent_directions`).
@@ -1285,18 +1285,18 @@ fn closed_rows(folders: &SidebarFolders, filter: &SidebarFilter) -> Vec<AgentLis
     rows
 }
 
-/// The agents the list shows in their spaces' order: all but those at the top
-/// of the sidebar.
+/// The agents the list shows in their spaces' order: all but those in the
+/// pinned section.
 fn listed_in_spaces_order(snapshot: &ClientShellSnapshot) -> Vec<String> {
-    without_top(
+    without_section(
         snapshot,
         super::agent_sidebar::ordered_agent_pane_ids(snapshot, AgentPanelSortConfig::Spaces),
     )
 }
 
-fn without_top(snapshot: &ClientShellSnapshot, mut order: Vec<String>) -> Vec<String> {
-    let top = super::agent_pins::top_agents(snapshot);
-    order.retain(|pane_id| !top.contains(pane_id));
+fn without_section(snapshot: &ClientShellSnapshot, mut order: Vec<String>) -> Vec<String> {
+    let pinned = super::agent_pins::section_agents(snapshot);
+    order.retain(|pane_id| !pinned.contains(pane_id));
     order
 }
 
@@ -1305,7 +1305,7 @@ fn priority_rows(
     folders: &SidebarFolders,
     filter: &SidebarFilter,
 ) -> Vec<AgentListRow> {
-    let agents = without_top(snapshot, priority_agent_order(snapshot))
+    let agents = without_section(snapshot, priority_agent_order(snapshot))
         .into_iter()
         .filter_map(|pane_id| {
             let agent = snapshot
@@ -1342,16 +1342,16 @@ fn priority_rows(
     rows
 }
 
-/// Every agent in the order the sidebar shows it: those at its top, then the
-/// list's, collapsed folders included. The order agent numbers and
-/// next/previous agent follow.
+/// Every agent in the order agent numbers and next/previous agent follow:
+/// those in the pinned section first, then the list's, collapsed folders
+/// included.
 pub(super) fn agent_panel_order(
     snapshot: &ClientShellSnapshot,
     folders: &SidebarFolders,
     view: AgentPanelSortConfig,
 ) -> Vec<String> {
     let listed = match view {
-        AgentPanelSortConfig::Priority => without_top(snapshot, priority_agent_order(snapshot)),
+        AgentPanelSortConfig::Priority => without_section(snapshot, priority_agent_order(snapshot)),
         AgentPanelSortConfig::Directions | AgentPanelSortConfig::Layers => {
             super::agent_directions::label_group_order(snapshot, view)
         }
@@ -1359,7 +1359,7 @@ pub(super) fn agent_panel_order(
             agent_order_in_folders(snapshot, listed_in_spaces_order(snapshot), folders)
         }
     };
-    let mut order = super::agent_pins::top_agents(snapshot);
+    let mut order = super::agent_pins::section_agents(snapshot);
     order.extend(listed);
     order
 }

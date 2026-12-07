@@ -19,9 +19,9 @@ pub(super) struct AgentRow {
     pub(super) todo: Option<AgentRowTodo>,
     /// What the server read from a Claude agent's transcript.
     pub(super) insight: super::agent_insight_view::AgentInsightView,
-    /// The head at the top of the sidebar: its name in the accent colour.
+    /// The head in the pinned section: its name in the accent colour.
     pub(super) head: bool,
-    /// A row at the top of the sidebar: one line whose name keeps its length
+    /// A row of the pinned section: one line whose name keeps its length
     /// while the login after it shortens.
     pub(super) name_first: bool,
 }
@@ -1143,8 +1143,8 @@ const SHORTEST_LOGIN: usize = 4;
 /// The cells of " · " between a name and its login.
 const NAME_LOGIN_SEPARATOR: usize = 3;
 
-/// A top row's state icon, name and login fitted into `width` cells: the
-/// login shortens and then goes before the name shortens.
+/// A pinned section row's state icon, name and login fitted into `width`
+/// cells: the login shortens and then goes before the name shortens.
 fn fit_name_first(
     tokens: &[crate::ui::ResolvedToken],
     icon_width: usize,

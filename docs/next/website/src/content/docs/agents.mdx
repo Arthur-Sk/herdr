@@ -144,9 +144,9 @@ herdr agent label w1:p2 --group thex --role direction-head --lead
 
 With `ui.agent_panel_sort = "directions"` the panel groups agents by `--group` as a tree, with the agents waiting for you first in each group; `"layers"` groups them by `--layer`. With `ui.agents_above_spaces = true` both views put the agents panel above the spaces, which then fold to their header; by default the spaces stay on top. A group's head counts the agents inside that wait for you, those a usage limit holds (`2⏸`), those working and those idle; the panel title counts them across all agents (`3 wait 2⏸ 4●`).
 
-## The top of the sidebar
+## The bottom of the sidebar
 
-Above the spaces and the agents list, in every view of the list, the sidebar keeps a section that never scrolls. Its parts stand under one another, each closed by a rule, and a part with nothing to show leaves no line:
+Below the spaces and the agents list, in every view of the list, the sidebar keeps a section that never scrolls, flush with its bottom. Its parts stand under one another, each under a rule, and a part with nothing to show leaves no line:
 
 - **Logins.** A table with a line for each Claude login with a live agent, under a dim header: its 5-hour usage and local reset time, its weekly usage and reset (weekday and hour, `пт 09`, or the date past six days), `–` where a usage is unknown. A value turns to the warning colour from 80% and to danger from 95%. A login a usage limit holds shows `⏸` for its 5-hour usage and when the limit lifts as its reset; when that time is unknown, the 5-hour usage stays and `⏸` takes the reset's place. A narrow sidebar shortens login names first, then drops the weekly and the 5-hour reset columns; short of lines, the header goes first.
 
@@ -161,9 +161,9 @@ Above the spaces and the agents list, in every view of the list, the sidebar kee
 
 An agent here shows its state icon, its name and its login, with its context size or when its limit lifts (`⏸ 19:30`, `⏸` alone when unknown) on the right. Short of room, the login shortens and goes before the name does.
 
-Agents in this section leave the list below, so none shows twice; a click focuses an agent as in the list, agent numbers and next/previous agent count them first, and the section takes at most the upper half of the sidebar, counting pinned agents past that on a last line (`+2 pinned`).
+Agents in this section leave the list above, so none shows twice; a click focuses an agent as in the list, agent numbers and next/previous agent count them first, and the section takes at most the lower half of the sidebar, counting pinned agents past that on a last line (`+2 pinned`). The spaces and the agents panel share the lines above it.
 
-Pin the focused agent with `prefix+shift+a` (`keys.toggle_agent_pin`), which unpins a pinned one, from the menu of an agent row (**Pin to the top**, **Unpin**, **Move pin up**, **Move pin down**), or with `herdr agent pin` and `herdr agent unpin` (see the [CLI reference](/docs/cli-reference/)). A pin stays on the agent's pane and survives restarts and live handoffs.
+Pin the focused agent with `prefix+shift+a` (`keys.toggle_agent_pin`), which unpins a pinned one, from the menu of an agent row (**Pin**, **Unpin**, **Move pin up**, **Move pin down**), or with `herdr agent pin` and `herdr agent unpin` (see the [CLI reference](/docs/cli-reference/)). A pin stays on the agent's pane and survives restarts and live handoffs.
 
 A TODO mark (**Mark as TODO** in the menu of an agent row) only tints the row and keeps its reminder; the agent stays in the group its state puts it in, and next waiting agent (`prefix+a`) reaches it as any other.
 

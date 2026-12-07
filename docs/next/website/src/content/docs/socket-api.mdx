@@ -481,12 +481,12 @@ The TUI's agents panel groups agents by these labels in two views,
 label. A lead comes first among the agents of its group in the same state.
 With `ui.agents_above_spaces = true` these views put the agents panel above the
 spaces, which then fold to their header. An agent whose session is labelled
-`pinned` is the head: in every view it stands at the top of the sidebar, in
+`pinned` is the head: in every view it stands at the bottom of the sidebar, in
 bold and the accent colour, above the agents pinned with `agent.pin.set`.
 
 ## Agent pins
 
-`agent.pin.set` pins an agent at the top of the sidebar, moves its pin or
+`agent.pin.set` pins an agent at the bottom of the sidebar, moves its pin or
 removes it. `target` is a live agent name or pane id. `pinned` defaults to
 true; `false` removes the pin. Pinned agents stand in the order they were
 pinned: a new pin goes last, pinning a pinned agent again keeps its place, and

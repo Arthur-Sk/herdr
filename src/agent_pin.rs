@@ -1,4 +1,4 @@
-//! Pins: a person fixes an agent at the top of the sidebar to reach it fast.
+//! Pins: a person fixes an agent at the bottom of the sidebar to reach it fast.
 //! A pin is a mark on the pane's terminal, as the TODO mark is (see
 //! `crate::pane_todo`), and independent of it: it is saved in session.json,
 //! survives restarts and live handoffs, and reaches the TUI as a reserved agent

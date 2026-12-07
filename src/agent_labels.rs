@@ -20,7 +20,7 @@ pub(crate) const LAYER_TOKEN: &str = "herdr.label.layer";
 pub(crate) const ROLE_TOKEN: &str = "herdr.label.role";
 /// "1" when the agent leads its group.
 pub(crate) const LEAD_TOKEN: &str = "herdr.label.lead";
-/// "1" when the agent is the head, shown at the top of the sidebar.
+/// "1" when the agent is the head, shown at the bottom of the sidebar.
 pub(crate) const PIN_TOKEN: &str = "herdr.label.pin";
 
 /// Every token above, which only the server may set.

@@ -196,29 +196,30 @@ fn click(state: &mut ClientShellState, rect: Rect) {
 }
 
 #[test]
-fn the_head_stands_at_the_top_of_the_sidebar_above_the_agents_and_spaces() {
+fn the_head_stands_at_the_bottom_of_the_sidebar_below_the_agents_and_spaces() {
     let mut state = directions_state();
     let lines = sidebar_lines(&mut state);
     let frame = state.compose(SIZE.0, SIZE.1).expect("sidebar frame");
     let text = lines.join("\n");
+    let last = lines.len() - 1;
 
-    // The head, its name bold in the accent colour and no role, under it a
-    // rule.
+    // The head on the sidebar's last line, its name bold in the accent colour
+    // and no role, a rule above it.
     assert!(
-        lines[0].contains("Head") && !lines[0].contains("head"),
+        lines[last].contains("Head") && !lines[last].contains("head"),
         "{text}"
     );
-    let name = &frame.cells[column_of(&lines[0], "Head")];
+    let name = &frame.cells[last * frame.width as usize + column_of(&lines[last], "Head")];
     assert_eq!(
         name.fg,
         crate::protocol::color_to_u32(state.config.palette.accent)
     );
     assert_ne!(name.modifier & ratatui::style::Modifier::BOLD.bits(), 0);
-    assert!(is_rule(&lines[1]), "{text}");
+    assert!(is_rule(&lines[last - 1]), "{text}");
 
-    assert!(lines[2].starts_with(" agents"), "{text}");
-    assert!(lines[2].ends_with("directions"), "{text}");
-    assert!(lines[2].contains("1 wait"), "{text}");
+    assert!(lines[0].starts_with(" agents"), "{text}");
+    assert!(lines[0].ends_with("directions"), "{text}");
+    assert!(lines[0].contains("1 wait"), "{text}");
 
     let ops = line_of(&lines, "▾ ops");
     let daily = line_of(&lines, "▾ daily");
@@ -226,10 +227,13 @@ fn the_head_stands_at_the_top_of_the_sidebar_above_the_agents_and_spaces() {
     let unlabeled = line_of(&lines, "▾ unlabeled");
     let spaces = line_of(&lines, "▾ spaces");
     assert!(
-        2 < ops && ops < daily && daily < thex && thex < unlabeled && unlabeled < spaces,
+        0 < ops && ops < daily && daily < thex && thex < unlabeled && unlabeled < spaces,
         "{text}"
     );
     assert!(lines[spaces - 1].starts_with('─'), "{text}");
+    // The spaces' footer stands right above the section's rule.
+    assert!(lines[last - 2].starts_with(" new"), "{text}");
+    assert_eq!(state.hits.sidebar_sections.bottom() as usize, last - 1);
     assert_eq!(state.hits.sidebar_section_divider.y as usize, spaces - 1);
     assert!(
         lines[line_of(&lines, "thex-head")].contains("· lead"),
@@ -431,9 +435,10 @@ fn by_default_the_directions_view_keeps_the_spaces_on_top() {
     let lines = sidebar_lines(&mut state);
     let text = lines.join("\n");
 
-    // Under the head at the top of the sidebar.
-    assert!(lines[0].contains("Head"), "{text}");
-    assert!(lines[2].contains("spaces"), "{text}");
+    // The spaces first, the head below the agents at the bottom.
+    assert!(lines[0].contains("spaces"), "{text}");
+    assert!(lines[lines.len() - 1].contains("Head"), "{text}");
+    assert!(is_rule(&lines[lines.len() - 2]), "{text}");
     assert!(!text.contains("▾ spaces"), "{text}");
     assert_eq!(state.hits.spaces_fold_toggle, Rect::default());
     let agents = lines
@@ -449,57 +454,72 @@ fn by_default_the_directions_view_keeps_the_spaces_on_top() {
     assert!(lines[agents + 2].contains("▾ ops"), "{text}");
 }
 #[test]
-fn the_top_gives_each_login_with_a_live_agent_a_line_above_the_head() {
+fn the_pinned_section_gives_each_login_with_a_live_agent_a_line_above_the_head() {
     let mut config = directions_config();
     config.agents_above_spaces = true;
     let mut state = state_with(agents_with_logins(), config);
     let lines = sidebar_lines(&mut state);
     let frame = state.compose(SIZE.0, SIZE.1).expect("sidebar frame");
     let text = lines.join("\n");
+    // The section's seven lines close the sidebar: a rule, the header, three
+    // logins, a rule and the head.
+    let top = lines.len() - 7;
+    let header = top + 1;
 
+    assert!(is_rule(&lines[top]), "{text}");
+    assert!(lines[top - 1].starts_with(" new"), "{text}");
     assert_eq!(
-        lines[0].split_whitespace().collect::<Vec<_>>(),
+        lines[header].split_whitespace().collect::<Vec<_>>(),
         ["5ч", "сброс", "нед"]
     );
-    let logins = lines[1..4]
+    let logins = lines[header + 1..header + 4]
         .iter()
         .map(|line| line.split_whitespace().next().unwrap_or_default())
         .collect::<Vec<_>>();
     assert_eq!(logins, ["claude", "cc", "cc-2"], "{text}");
     assert_eq!(
-        column_of(&lines[1], "35%") + 3,
-        column_of(&lines[0], "5ч") + 2
+        column_of(&lines[header + 1], "35%") + 3,
+        column_of(&lines[header], "5ч") + 2
     );
-    assert_eq!(column_of(&lines[1], "12%"), column_of(&lines[0], "нед"));
     assert_eq!(
-        lines[2].split_whitespace().collect::<Vec<_>>(),
+        column_of(&lines[header + 1], "12%"),
+        column_of(&lines[header], "нед")
+    );
+    assert_eq!(
+        lines[header + 2].split_whitespace().collect::<Vec<_>>(),
         ["cc", "–", "–"]
     );
     assert!(!text.contains("per "), "{text}");
-    assert!(is_rule(&lines[4]), "{text}");
-    assert!(lines[5].contains("Head"), "{text}");
-    assert!(is_rule(&lines[6]), "{text}");
-    assert!(lines[7].starts_with(" agents"), "{text}");
+    assert!(is_rule(&lines[header + 4]), "{text}");
+    assert!(lines[header + 5].contains("Head"), "{text}");
+    assert_eq!(header + 5, lines.len() - 1);
+    assert!(lines[0].starts_with(" agents"), "{text}");
 
     let palette = &state.config.palette;
     let color_of = |row: usize, needle: &str| {
         frame.cells[row * frame.width as usize + column_of(&lines[row], needle)].fg
     };
     let packed = crate::protocol::color_to_u32;
-    assert_eq!(color_of(0, "5ч"), packed(palette.overlay0));
-    assert_eq!(color_of(1, "35%"), packed(palette.text));
-    assert_eq!(color_of(3, "96%"), packed(palette.red));
-    assert_eq!(color_of(3, "81%"), packed(palette.peach));
+    assert_eq!(color_of(header, "5ч"), packed(palette.overlay0));
+    assert_eq!(color_of(header + 1, "35%"), packed(palette.text));
+    assert_eq!(color_of(header + 3, "96%"), packed(palette.red));
+    assert_eq!(color_of(header + 3, "81%"), packed(palette.peach));
 
-    // Short of lines, the header goes before any login.
+    // Short of lines, the header goes before any login: in a sidebar 8 lines
+    // high the section keeps the lower four, its rule and three logins.
     let frame = state.compose(SIZE.0, 8).expect("short frame");
-    let first = frame
-        .cells
-        .iter()
-        .take(state.sidebar_width as usize - 1)
-        .map(|cell| cell.symbol.as_str())
-        .collect::<String>();
-    assert!(first.starts_with(" claude"), "{first:?}");
+    let line = |row: usize| {
+        frame
+            .cells
+            .iter()
+            .skip(row * frame.width as usize)
+            .take(state.sidebar_width as usize - 1)
+            .map(|cell| cell.symbol.as_str())
+            .collect::<String>()
+    };
+    assert!(is_rule(&line(4)), "{:?}", line(4));
+    assert!(line(5).starts_with(" claude"), "{:?}", line(5));
+    assert!(line(7).trim_start().starts_with("cc-2"), "{:?}", line(7));
 }
 
 fn agents_with_logins() -> Vec<crate::protocol::ClientShellAgent> {
@@ -638,12 +658,18 @@ fn pinned_agents_stand_under_the_head_in_their_order_and_leave_the_list_in_every
         let lines = sidebar_lines(&mut state);
         let text = lines.join("\n");
 
-        assert!(lines[0].contains("Head"), "{view:?}\n{text}");
-        assert!(is_rule(&lines[1]), "{view:?}\n{text}");
-        assert!(lines[2].contains("claude"), "{view:?}\n{text}");
-        assert!(lines[3].contains("coder"), "{view:?}\n{text}");
-        assert!(is_rule(&lines[4]), "{view:?}\n{text}");
-        assert!(lines[5].contains("spaces"), "{view:?}\n{text}");
+        let top = lines.len() - 5;
+        assert!(lines[0].contains("spaces"), "{view:?}\n{text}");
+        assert!(is_rule(&lines[top]), "{view:?}\n{text}");
+        assert!(lines[top + 1].contains("Head"), "{view:?}\n{text}");
+        assert!(is_rule(&lines[top + 2]), "{view:?}\n{text}");
+        assert!(lines[top + 3].contains("claude"), "{view:?}\n{text}");
+        assert!(lines[top + 4].contains("coder"), "{view:?}\n{text}");
+        assert_eq!(
+            state.hits.sidebar_sections.bottom() as usize,
+            top,
+            "{view:?}\n{text}"
+        );
 
         let shown = shown_agents(&state);
         assert_eq!(shown[..3], ["w4:p1", "w5:p1", "w1:p1"], "{view:?}\n{text}");
@@ -665,7 +691,7 @@ fn pinned_agents_stand_under_the_head_in_their_order_and_leave_the_list_in_every
 }
 
 #[test]
-fn the_top_shows_only_the_parts_it_has() {
+fn the_pinned_section_shows_only_the_parts_it_has() {
     let config = || ClientShellConfig::from_config(&Config::default());
     let mut agents = vec![
         labelled("w1", AgentStatus::Idle, &[]),
@@ -675,24 +701,27 @@ fn the_top_shows_only_the_parts_it_has() {
     let mut state = state_with(agents, config());
     let lines = sidebar_lines(&mut state);
     let text = lines.join("\n");
-    assert!(lines[0].contains("coder"), "{text}");
-    assert!(is_rule(&lines[1]), "{text}");
-    assert!(lines[2].contains("spaces"), "{text}");
+    let last = lines.len() - 1;
+    assert!(lines[last].contains("coder"), "{text}");
+    assert!(is_rule(&lines[last - 1]), "{text}");
+    assert!(lines[0].contains("spaces"), "{text}");
+    assert_eq!(state.hits.sidebar_sections.bottom() as usize, last - 1);
 
     let mut state = state_with(vec![labelled("w1", AgentStatus::Idle, &[])], config());
     let lines = sidebar_lines(&mut state);
     assert!(lines[0].contains("spaces"), "{}", lines.join("\n"));
+    assert_eq!(state.hits.sidebar_sections.bottom() as usize, lines.len());
 }
 
 #[test]
-fn clicks_and_agent_keys_reach_the_agents_at_the_top() {
+fn clicks_and_agent_keys_reach_the_agents_in_the_pinned_section() {
     let mut agents = direction_agents();
     pin(&mut agents[4], 1);
     let mut state = state_with(agents, directions_config());
     sidebar_lines(&mut state);
 
     let pinned = agent_rect(&state, "w5:p1");
-    assert_eq!(pinned.y, 2);
+    assert_eq!(pinned.y, SIZE.1 - 1);
     let outcome = left_click(&mut state, pinned);
     assert_eq!(focused_by(&outcome), ["w5:p1"]);
 
@@ -815,7 +844,7 @@ fn agents_held_by_a_limit_count_apart_on_group_heads_and_the_title() {
 }
 
 #[test]
-fn the_top_fits_sidebars_36_and_42_wide() {
+fn the_pinned_section_fits_sidebars_36_and_42_wide() {
     for width in [36u16, 42] {
         let mut agents = agents_with_logins();
         for (agent, login) in agents.iter_mut().zip([
@@ -845,46 +874,50 @@ fn the_top_fits_sidebars_36_and_42_wide() {
         let lines = sidebar_lines(&mut state);
         let text = lines.join("\n");
 
-        assert!(lines[0].contains("5ч  сброс   нед"), "{width}\n{text}");
-        for (row, login) in [(1, "claude "), (2, "claude-cc "), (3, "claude-cc-2 ")] {
+        // Ten lines close the sidebar: a rule, the logins' table, a rule, the
+        // head, a rule and the two pinned agents.
+        let top = lines.len() - 10;
+        assert!(lines[0].contains("spaces"), "{width}\n{text}");
+        assert!(
+            lines[top + 1].contains("5ч  сброс   нед"),
+            "{width}\n{text}"
+        );
+        for (row, login) in [(2, "claude "), (3, "claude-cc "), (4, "claude-cc-2 ")] {
             assert!(
-                lines[row].trim_start().starts_with(login),
+                lines[top + row].trim_start().starts_with(login),
                 "{width}\n{text}"
             );
         }
         let rule = "─".repeat(usize::from(width) - 1);
-        for row in [4, 6, 9] {
+        for row in [top, top + 5, top + 7] {
             assert_eq!(lines[row], rule, "{width}\n{text}");
         }
-        assert!(lines[5].contains("Head · claude"), "{width}\n{text}");
+        assert!(lines[top + 6].contains("Head · claude"), "{width}\n{text}");
         assert!(
-            lines[7].contains("thex-head · claude-cc"),
+            lines[top + 8].contains("thex-head · claude-cc"),
             "{width}\n{text}"
         );
-        assert!(lines[8].contains("coder · claude"), "{width}\n{text}");
-        for row in [5, 7, 8] {
+        assert!(lines[top + 9].contains("coder · claude"), "{width}\n{text}");
+        for row in [top + 6, top + 8, top + 9] {
             assert!(lines[row].ends_with(" 308k"), "{width}\n{text}");
         }
-        assert!(lines[10].contains("spaces"), "{width}\n{text}");
 
         // The rules read as lines, in the colour of the rule above the agents.
         let frame = state.compose(SIZE.0, SIZE.1).expect("sidebar frame");
         let fg = |row: usize| frame.cells[row * frame.width as usize].fg;
-        let divider = lines
+        let divider = lines[..top]
             .iter()
-            .enumerate()
-            .skip(11)
-            .find(|(_, line)| is_rule(line))
-            .map(|(row, _)| row)
+            .position(|line| is_rule(line))
             .unwrap_or_else(|| panic!("a rule above the agents\n{text}"));
+        assert!(lines[divider + 1].starts_with(" agents"), "{width}\n{text}");
         let line_color = crate::protocol::color_to_u32(state.config.palette.surface1);
-        for row in [4, 6, 9, divider] {
+        for row in [top, top + 5, top + 7, divider] {
             assert_eq!(fg(row), line_color, "{width}: row {row}\n{text}");
         }
     }
 }
 #[test]
-fn a_top_row_shows_its_name_and_login_and_shortens_the_login_first() {
+fn a_pinned_section_row_shows_its_name_and_login_and_shortens_the_login_first() {
     let now = crate::pane_todo::unix_now();
     let agent = |id: &str, labels: &[(&str, &str)], login: &str, extra: &[(&str, String)]| {
         let mut agent = labelled(id, AgentStatus::Idle, labels);
@@ -975,14 +1008,15 @@ fn a_top_row_shows_its_name_and_login_and_shortens_the_login_first() {
         " ○ Инфраструктура·ASOUP·исполнител…",
         "{text}"
     );
-    for line in &lines[..5] {
+    for line in &lines[lines.len() - 6..] {
         for noise in ["head", "executor", "idle", "waits"] {
             assert!(!line.contains(noise), "{noise} in {line:?}\n{text}");
         }
     }
 
     let frame = state.compose(SIZE.0, SIZE.1).expect("sidebar frame");
-    let name = &frame.cells[column_of(&lines[0], "Голова")];
+    let head = line_of(&lines, "Голова");
+    let name = &frame.cells[head * frame.width as usize + column_of(&lines[head], "Голова")];
     assert_eq!(
         name.fg,
         crate::protocol::color_to_u32(state.config.palette.accent)

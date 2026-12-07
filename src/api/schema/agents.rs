@@ -208,8 +208,8 @@ cli_params! {
 
 /// Display labels another program set on an agent's session (fork). Herdr
 /// only shows them: the agents panel groups agents by `group` or `layer`, and
-/// the first agent whose labels pin it stands at the top of the sidebar as the
-/// head.
+/// the first agent whose labels pin it stands at the bottom of the sidebar as
+/// the head.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AgentLabels {
     /// Shown in place of the agent's own name.
@@ -225,7 +225,7 @@ pub struct AgentLabels {
     /// First among the agents of its group in the same state.
     #[serde(default, skip_serializing_if = "super::is_false")]
     pub lead: bool,
-    /// The head: shown at the top of the sidebar.
+    /// The head: shown at the bottom of the sidebar.
     #[serde(default, skip_serializing_if = "super::is_false")]
     pub pinned: bool,
 }
@@ -253,7 +253,7 @@ cli_params! {
         #[serde(default, skip_serializing_if = "super::is_false")]
         pub lead: bool => Field::new(false).input(bindings::label_flag("lead", "First among its group's agents in the same state")),
         #[serde(default, skip_serializing_if = "super::is_false")]
-        pub pinned: bool => Field::new(false).input(bindings::label_flag("pin", "Show as the head at the top of the sidebar")),
+        pub pinned: bool => Field::new(false).input(bindings::label_flag("pin", "Show as the head at the bottom of the sidebar")),
         /// Removes the session's labels; no other label may be given.
         #[serde(default, skip_serializing_if = "super::is_false")]
         pub clear: bool => Field::new(false).input(bindings::label_flag("clear", "Remove the session's labels")),
@@ -261,7 +261,7 @@ cli_params! {
 }
 
 cli_params! {
-    /// Pins an agent at the top of the sidebar, moves its pin, or unpins it
+    /// Pins an agent at the bottom of the sidebar, moves its pin, or unpins it
     /// (fork). The pin stays on the agent's pane, as a TODO mark does.
     #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
     pub struct AgentPinSetParams => AgentPinProjection {
@@ -352,7 +352,7 @@ pub struct AgentInfo {
     /// Display labels of the agent's session; omitted when it has none (fork).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub labels: Option<AgentLabels>,
-    /// A person pinned the agent at the top of the sidebar (fork).
+    /// A person pinned the agent at the bottom of the sidebar (fork).
     #[serde(default, skip_serializing_if = "super::is_false")]
     pub pinned: bool,
     pub revision: u64,

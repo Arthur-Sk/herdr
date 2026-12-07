@@ -282,8 +282,8 @@ pub(crate) fn render_sidebar(
     } else {
         Rect::new(area.right().saturating_sub(1), area.y, 1, area.height)
     };
-    let top = if state.folder_view.folders.is_some() && snapshot.agent_view_label.is_none() {
-        super::super::sidebar_top::render_sidebar_top(
+    let pinned = if state.folder_view.folders.is_some() && snapshot.agent_view_label.is_none() {
+        super::super::sidebar_pinned::render_pinned_section(
             buffer,
             Rect::new(area.x, area.y, area.width.saturating_sub(1), area.height),
             snapshot,
@@ -294,8 +294,7 @@ pub(crate) fn render_sidebar(
         0
     };
     let area = Rect {
-        y: area.y + top,
-        height: area.height - top,
+        height: area.height - pinned,
         ..area
     };
     hits.sidebar_sections = area;

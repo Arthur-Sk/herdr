@@ -315,7 +315,7 @@ pub(crate) fn command() -> Command {
             .group(ArgGroup::new("label_session").args(["target", "agent-session"]).required(true))
             .after_help("The labels belong to the agent's session, not its pane: they survive a server restart and follow the session into another pane. Each call replaces every label the session had."))
         .subcommand(leaf("labels", Vec::new(), "List the display labels of every agent session that has some"))
-        .subcommand(leaf("pin", AgentPinProjection::arguments(), "Pin an agent at the top of the sidebar, or move its pin")
+        .subcommand(leaf("pin", AgentPinProjection::arguments(), "Pin an agent at the bottom of the sidebar, or move its pin")
             .override_usage("herdr agent pin <TARGET> [--up | --down]")
             .after_help("Pinned agents stand in the order they were pinned, under the head, and leave their groups. The pin stays on the agent's pane, as a TODO mark does, and survives a server restart."))
         .subcommand(leaf("unpin", AgentUnpinProjection::arguments(), "Unpin an agent"))

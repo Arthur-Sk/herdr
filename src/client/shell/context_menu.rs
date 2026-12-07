@@ -275,7 +275,7 @@ fn todo_items(todo: PaneTodoMenu) -> Vec<ClientContextMenuItem> {
         items.push(item("Remind me in...", Action::RemindMe));
     }
     match todo.pin {
-        Some(PinMenu::Unpinned) => items.push(item("Pin to the top", Action::Pin)),
+        Some(PinMenu::Unpinned) => items.push(item("Pin", Action::Pin)),
         Some(PinMenu::Pinned { first, last }) => {
             items.push(item("Unpin", Action::Unpin));
             if !first {

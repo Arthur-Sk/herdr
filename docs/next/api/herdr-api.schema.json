@@ -1283,7 +1283,7 @@
           "type": "object"
         },
         "AgentPinSetParams": {
-          "description": "Pins an agent at the top of the sidebar, moves its pin, or unpins it\n(fork). The pin stays on the agent's pane, as a TODO mark does.",
+          "description": "Pins an agent at the bottom of the sidebar, moves its pin, or unpins it\n(fork). The pin stays on the agent's pane, as a TODO mark does.",
           "properties": {
             "move_by": {
               "description": "Places to move the pin among the others once pinned, negative\ntoward the top; it stops at either end. A new pin starts last.",
@@ -6962,7 +6962,7 @@
               "type": "string"
             },
             "pinned": {
-              "description": "A person pinned the agent at the top of the sidebar (fork).",
+              "description": "A person pinned the agent at the bottom of the sidebar (fork).",
               "type": "boolean"
             },
             "revision": {
@@ -7152,7 +7152,7 @@
           ]
         },
         "AgentLabels": {
-          "description": "Display labels another program set on an agent's session (fork). Herdr\nonly shows them: the agents panel groups agents by `group` or `layer`, and\nthe first agent whose labels pin it stands at the top of the sidebar as the\nhead.",
+          "description": "Display labels another program set on an agent's session (fork). Herdr\nonly shows them: the agents panel groups agents by `group` or `layer`, and\nthe first agent whose labels pin it stands at the bottom of the sidebar as\nthe head.",
           "properties": {
             "group": {
               "description": "Where the agent files: up to four parts joined by \"/\", outermost first.",
@@ -7179,7 +7179,7 @@
               ]
             },
             "pinned": {
-              "description": "The head: shown at the top of the sidebar.",
+              "description": "The head: shown at the bottom of the sidebar.",
               "type": "boolean"
             },
             "role": {

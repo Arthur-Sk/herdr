@@ -395,7 +395,7 @@ pub struct KeysConfig {
     /// Focus the next agent waiting for a person: blocked, then done, then idle.
     /// Default: "prefix+a".
     pub next_waiting_agent: BindingConfig,
-    /// Pin the focused agent at the top of the sidebar, or unpin it.
+    /// Pin the focused agent at the bottom of the sidebar, or unpin it.
     /// Default: "prefix+shift+a".
     pub toggle_agent_pin: BindingConfig,
     /// Focus an agent by index 1-9. Unset by default.
