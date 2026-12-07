@@ -183,11 +183,8 @@ pub(crate) fn parse_transcript_tail(
                 {
                     if !limit_decided {
                         limit_decided = true;
-                        let at = entry
-                            .get("timestamp")
-                            .and_then(serde_json::Value::as_str)
-                            .and_then(parse_iso_timestamp);
-                        insight.limit = limit_from_text(&text, at, utc_offset_secs);
+                        insight.limit =
+                            limit_from_text(&text, entry_timestamp(&entry), utc_offset_secs);
                     }
                     continue;
                 }
@@ -250,6 +247,16 @@ pub(crate) fn parse_transcript_tail(
                 }
             }
             Some("system")
+                if !limit_decided
+                    && entry.get("subtype").and_then(serde_json::Value::as_str)
+                        == Some("informational") =>
+            {
+                if let Some(limit) = notice_limit(&entry, utc_offset_secs) {
+                    limit_decided = true;
+                    insight.limit = Some(limit);
+                }
+            }
+            Some("system")
                 if entry.get("subtype").and_then(serde_json::Value::as_str)
                     == Some("compact_boundary")
                     && insight.context_tokens.is_none() =>
@@ -293,13 +300,24 @@ fn says_nothing_of_the_limit(message: Option<&serde_json::Value>) -> bool {
 fn command_limit(entry: &serde_json::Value, utc_offset_secs: i64) -> Option<Option<LimitHit>> {
     let content = entry.get("content").and_then(serde_json::Value::as_str)?;
     if content.contains("<local-command-stderr>") {
-        let at = entry
-            .get("timestamp")
-            .and_then(serde_json::Value::as_str)
-            .and_then(parse_iso_timestamp);
-        return limit_from_text(content, at, utc_offset_secs).map(Some);
+        return limit_from_text(content, entry_timestamp(entry), utc_offset_secs).map(Some);
     }
     content.contains("Login successful").then_some(None)
+}
+
+/// What a notice Claude Code writes after a turn says of the limit: "Usage
+/// limit reached · set to continue automatically at 7:30pm" holds the agent.
+/// None for any other notice.
+fn notice_limit(entry: &serde_json::Value, utc_offset_secs: i64) -> Option<LimitHit> {
+    let content = entry.get("content").and_then(serde_json::Value::as_str)?;
+    limit_from_text(content, entry_timestamp(entry), utc_offset_secs)
+}
+
+fn entry_timestamp(entry: &serde_json::Value) -> Option<u64> {
+    entry
+        .get("timestamp")
+        .and_then(serde_json::Value::as_str)
+        .and_then(parse_iso_timestamp)
 }
 
 fn message_text(message: Option<&serde_json::Value>) -> String {
@@ -456,7 +474,8 @@ pub(crate) fn excerpt(text: &str) -> String {
 }
 
 /// Reads a limit message: "You've hit your 5-hour limit · resets 6:30pm
-/// (Europe/Riga)", "… · resets Nov 20, 3pm", the older "usage limit
+/// (Europe/Riga)", "… · resets Nov 20, 3pm", "Usage limit reached · set to
+/// continue automatically at 7:30pm", the older "usage limit
 /// reached|<unix>", and "Login reached its time limit · Please run /login".
 /// Other API errors (network, overload) are no limit.
 pub(crate) fn limit_from_text(
@@ -482,9 +501,10 @@ pub(crate) fn limit_from_text(
             });
         }
     }
-    let resets_at = lower
-        .find("resets")
-        .and_then(|index| parse_reset_time(&lower[index + "resets".len()..], at?, utc_offset_secs));
+    let resets_at = ["resets", "automatically at"].iter().find_map(|marker| {
+        let index = lower.find(marker)?;
+        parse_reset_time(&lower[index + marker.len()..], at?, utc_offset_secs)
+    });
     Some(LimitHit::Usage { resets_at })
 }
 
@@ -1052,6 +1072,64 @@ mod tests {
         assert_eq!(insight.limit, held);
     }
 
+    fn notice(content: &str) -> String {
+        line(serde_json::json!({
+            "type": "system",
+            "subtype": "informational",
+            "content": content,
+            "isMeta": false,
+            "timestamp": "2026-12-07T16:06:22.157Z",
+            "level": "notice",
+        }))
+    }
+
+    /// Claude Code 2.1.337 writes the stop as a notice after the turn's last
+    /// reply instead of an API error.
+    #[test]
+    fn a_usage_limit_notice_holds_the_agent_until_a_prompt_or_reply_follows() {
+        let limit = notice("Usage limit reached · set to continue automatically at 7:30pm");
+        // 16:06 UTC is 18:06 in Riga (UTC+2); 7:30pm there is 17:30 UTC.
+        let insight = parse_transcript_tail(
+            &[
+                reply("u1", "Лимит исчерпан, остановился.", 1),
+                line(serde_json::json!({"type": "system", "subtype": "stop_hook_summary"})),
+                limit.clone(),
+                line(serde_json::json!({"type": "system", "subtype": "turn_duration"})),
+            ]
+            .join("\n"),
+            false,
+            7200,
+        );
+        assert_eq!(
+            insight.limit,
+            Some(LimitHit::Usage {
+                resets_at: Some(parse_iso_timestamp("2026-12-07T17:30:00.000Z").unwrap()),
+            })
+        );
+        assert_eq!(
+            insight.last_message.map(|message| message.uuid),
+            Some("u1".to_owned())
+        );
+        let held = |after: String| {
+            tail(&[
+                reply("u1", "x", 1),
+                limit.clone(),
+                prompt("<task-notification><status>completed</status></task-notification>"),
+                after,
+            ])
+            .limit
+        };
+        assert_eq!(held(prompt("продолжай")), None);
+        assert_eq!(held(reply("u2", "Продолжаю.", 1)), None);
+        assert!(held(prompt("<bash-input>ls</bash-input>")).is_some());
+        // Other notices say nothing of a limit.
+        let insight = tail(&[
+            reply("u1", "x", 1),
+            notice("Artifact comment monitor for https://claude.ai/artifact/x didn't resume"),
+        ]);
+        assert_eq!(insight.limit, None);
+    }
+
     #[test]
     fn a_command_that_ran_into_the_limit_holds_the_agent() {
         let insight = tail(&[
@@ -1114,6 +1192,12 @@ mod tests {
             hit("You've hit your session limit · resets 11am"),
             Some(LimitHit::Usage {
                 resets_at: utc("2026-11-18T09:00:00.000Z")
+            })
+        );
+        assert_eq!(
+            hit("Usage limit reached · set to continue automatically at 7:30pm"),
+            Some(LimitHit::Usage {
+                resets_at: utc("2026-11-17T17:30:00.000Z")
             })
         );
         assert_eq!(
