@@ -51,6 +51,7 @@ impl ClientShellState {
             sidebar_section_split: self
                 .sidebar_section_split_manual
                 .then_some(self.sidebar_section_split),
+            sidebar_pinned_share: self.sidebar_pinned_share,
             sidebar_collapsed: self
                 .sidebar_collapsed_manual
                 .then_some(self.sidebar_collapsed),

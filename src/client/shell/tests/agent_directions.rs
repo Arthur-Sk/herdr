@@ -1023,3 +1023,249 @@ fn a_pinned_section_row_shows_its_name_and_login_and_shortens_the_login_first() 
     );
     assert_ne!(name.modifier & ratatui::style::Modifier::BOLD.bits(), 0);
 }
+
+/// The head and the agents at `pins`, pinned in that order, in the directions
+/// view with the spaces or the agents panel on top.
+fn pinned_state(agents_above: bool, pins: &[usize]) -> ClientShellState {
+    let mut agents = direction_agents();
+    for (order, index) in pins.iter().enumerate() {
+        pin(&mut agents[*index], order as u64 + 1);
+    }
+    let mut config = directions_config();
+    config.agents_above_spaces = agents_above;
+    state_with(agents, config)
+}
+
+/// Presses the left button on `from`, drags to `to` when it differs and lets go.
+fn drag_row(state: &mut ClientShellState, from: usize, to: usize) {
+    let mut events = vec![(MouseEventKind::Down(MouseButton::Left), from)];
+    if from != to {
+        events.push((MouseEventKind::Drag(MouseButton::Left), to));
+    }
+    events.push((MouseEventKind::Up(MouseButton::Left), to));
+    state.handle_raw_events(
+        events
+            .into_iter()
+            .map(|(kind, row)| {
+                RawInputEvent::Mouse(crossterm::event::MouseEvent {
+                    kind,
+                    column: 2,
+                    row: row as u16,
+                    modifiers: KeyModifiers::empty(),
+                })
+            })
+            .collect(),
+    );
+}
+
+fn assert_share(state: &ClientShellState, lines: usize) {
+    let height = f32::from(state.hits.sidebar_divider.height);
+    let share = state.sidebar_pinned_share.expect("a dragged share");
+    assert!(
+        (share - lines as f32 / height).abs() < 1e-6,
+        "{share} for {lines} of {height} lines"
+    );
+}
+
+fn agents_title(lines: &[String]) -> usize {
+    lines
+        .iter()
+        .position(|line| line.starts_with(" agents") && line.ends_with("directions"))
+        .unwrap_or_else(|| panic!("agents title in\n{}", lines.join("\n")))
+}
+
+fn spaces_title(lines: &[String], agents_above: bool) -> usize {
+    let title = if agents_above {
+        "▾ spaces"
+    } else {
+        " spaces"
+    };
+    line_of(lines, title)
+}
+
+#[test]
+fn the_pinned_section_keeps_its_content_height_until_its_rule_is_dragged() {
+    for agents_above in [false, true] {
+        let mut state = pinned_state(agents_above, &[4, 0]);
+        let lines = sidebar_lines(&mut state);
+        let text = lines.join("\n");
+        let top = lines.len() - 5;
+
+        assert!(is_rule(&lines[top]), "{text}");
+        let handle = state.hits.sidebar_pinned_divider;
+        assert_eq!(handle.y as usize, top, "{text}");
+        assert_eq!(handle.height, 1);
+        assert_eq!(handle.width, state.sidebar_width - 1);
+        assert_eq!(state.sidebar_pinned_share, None);
+
+        // A click on the rule moves nothing.
+        drag_row(&mut state, top, top);
+        assert_eq!(state.sidebar_pinned_share, None);
+        assert_eq!(sidebar_lines(&mut state), lines, "{agents_above}");
+    }
+}
+
+#[test]
+fn dragging_the_pinned_rule_up_makes_the_section_taller_in_both_orders() {
+    for agents_above in [false, true] {
+        let mut state = pinned_state(agents_above, &[4, 0]);
+        let lines = sidebar_lines(&mut state);
+        let height = lines.len();
+        let raised = height - 5 - 8;
+        drag_row(&mut state, height - 5, raised);
+        assert_share(&state, height - raised);
+
+        let lines = sidebar_lines(&mut state);
+        let text = lines.join("\n");
+        // The parts stand right under the rule, the lines below them empty.
+        assert!(is_rule(&lines[raised]), "{text}");
+        assert!(lines[raised + 1].contains("Head"), "{text}");
+        assert!(is_rule(&lines[raised + 2]), "{text}");
+        assert!(lines[raised + 3].contains("claude"), "{text}");
+        assert!(lines[raised + 4].contains("coder"), "{text}");
+        assert!(lines[raised + 5..].iter().all(String::is_empty), "{text}");
+        assert_eq!(state.hits.sidebar_pinned_divider.y as usize, raised);
+        assert_eq!(agent_rect(&state, "w5:p1").y as usize, raised + 3);
+
+        // The spaces and the agents share the lines above, split as before.
+        assert_eq!(state.hits.sidebar_sections.bottom() as usize, raised);
+        assert!(!state.sidebar_section_split_manual);
+        assert!(agents_title(&lines) < raised, "{text}");
+        assert!(spaces_title(&lines, agents_above) < raised, "{text}");
+        if agents_above {
+            assert!(lines[raised - 1].starts_with(" new"), "{text}");
+        }
+    }
+}
+
+#[test]
+fn a_pinned_section_dragged_below_its_content_counts_the_pins_that_do_not_fit() {
+    for agents_above in [false, true] {
+        let mut state = pinned_state(agents_above, &[4, 0, 1, 2]);
+        let lines = sidebar_lines(&mut state);
+        let last = lines.len() - 1;
+        // A rule, the head, a rule and four pinned agents.
+        let top = lines.len() - 7;
+        assert!(is_rule(&lines[top]), "{}", lines.join("\n"));
+        drag_row(&mut state, top, top + 2);
+        assert_share(&state, 5);
+
+        let lines = sidebar_lines(&mut state);
+        let text = lines.join("\n");
+        assert!(is_rule(&lines[last - 4]), "{text}");
+        assert!(lines[last - 3].contains("Head"), "{text}");
+        assert!(is_rule(&lines[last - 2]), "{text}");
+        assert!(lines[last - 1].contains("claude"), "{text}");
+        assert_eq!(lines[last], " +3 pinned", "{text}");
+        assert_eq!(state.hits.sidebar_sections.bottom() as usize, last - 4);
+        // Pins past the line still leave the list above.
+        let shown = shown_agents(&state);
+        for pane_id in ["w1:p1", "w2:p1", "w3:p1"] {
+            assert!(!shown.iter().any(|id| id == pane_id), "{pane_id}\n{text}");
+        }
+    }
+}
+
+#[test]
+fn the_pinned_rule_drags_no_higher_than_the_headers_above_and_no_lower_than_one_line() {
+    for agents_above in [false, true] {
+        let mut state = pinned_state(agents_above, &[4, 0]);
+        let lines = sidebar_lines(&mut state);
+        let height = lines.len();
+        drag_row(&mut state, height - 5, 0);
+        // The spaces and the agents keep three lines each, as their split does.
+        assert_share(&state, height - 6);
+
+        let lines = sidebar_lines(&mut state);
+        let text = lines.join("\n");
+        assert!(is_rule(&lines[6]), "{text}");
+        assert!(lines[7].contains("Head"), "{text}");
+        assert_eq!(state.hits.sidebar_sections.height, 6);
+        assert!(agents_title(&lines) < 6, "{text}");
+        assert!(spaces_title(&lines, agents_above) < 6, "{text}");
+
+        drag_row(&mut state, 6, height - 1);
+        assert_share(&state, 2);
+        let lines = sidebar_lines(&mut state);
+        let text = lines.join("\n");
+        assert!(is_rule(&lines[height - 2]), "{text}");
+        assert!(lines[height - 1].contains("Head"), "{text}");
+        assert_eq!(state.hits.sidebar_sections.bottom() as usize, height - 2);
+    }
+}
+
+#[test]
+fn a_short_pinned_section_keeps_the_logins_before_the_head_and_the_pins() {
+    let mut agents = agents_with_logins();
+    pin(&mut agents[4], 1);
+    let mut config = directions_config();
+    config.agents_above_spaces = true;
+    let mut state = state_with(agents, config);
+    let lines = sidebar_lines(&mut state);
+    // A rule, the header, three logins, a rule, the head, a rule and a pin.
+    let top = lines.len() - 9;
+    assert!(is_rule(&lines[top]), "{}", lines.join("\n"));
+    drag_row(&mut state, top, lines.len() - 3);
+
+    let lines = sidebar_lines(&mut state);
+    let text = lines.join("\n");
+    let last = lines.len() - 1;
+    assert!(is_rule(&lines[last - 2]), "{text}");
+    assert!(lines[last - 1].starts_with(" claude"), "{text}");
+    assert!(lines[last].trim_start().starts_with("cc"), "{text}");
+    assert!(!text.contains("Head"), "{text}");
+}
+
+#[test]
+fn a_dragged_pinned_section_keeps_its_share_through_a_restart_and_a_taller_window() {
+    let path = std::env::temp_dir().join(format!(
+        "herdr-pinned-share-layout-{}.json",
+        std::process::id()
+    ));
+    crate::client::shell::preferences::remove_layout_files(&path);
+    let config = || directions_config().with_preferences_path(path.clone());
+    let agents = || {
+        let mut agents = direction_agents();
+        pin(&mut agents[4], 1);
+        pin(&mut agents[0], 2);
+        agents
+    };
+    let mut state = state_with(agents(), config());
+    let lines = sidebar_lines(&mut state);
+    let top = lines.len() - 5;
+    drag_row(&mut state, top, top - 8);
+    let raw: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let saved = raw["sidebar_pinned_share"].as_f64().expect("a saved share");
+    assert!((saved - 13.0 / 40.0).abs() < 1e-6, "{raw}");
+
+    let mut reloaded = state_with(agents(), config());
+    assert_eq!(reloaded.sidebar_pinned_share, state.sidebar_pinned_share);
+    let lines = sidebar_lines(&mut reloaded);
+    assert!(is_rule(&lines[top - 8]), "{}", lines.join("\n"));
+    assert!(lines[top - 7].contains("Head"), "{}", lines.join("\n"));
+
+    // A window twice as tall gives the section twice the lines.
+    reloaded.compose(SIZE.0, 80).expect("taller frame");
+    let sidebar = reloaded.hits.sidebar_divider;
+    assert_eq!(sidebar.height, 80);
+    assert_eq!(
+        reloaded.hits.sidebar_pinned_divider.y,
+        sidebar.bottom() - 26
+    );
+
+    // A double click on the rule gives it its content's height back.
+    sidebar_lines(&mut reloaded);
+    let rule = reloaded.hits.sidebar_pinned_divider;
+    click(&mut reloaded, rule);
+    assert!(reloaded.sidebar_pinned_share.is_some());
+    click(&mut reloaded, rule);
+    assert_eq!(reloaded.sidebar_pinned_share, None);
+    let lines = sidebar_lines(&mut reloaded);
+    assert!(is_rule(&lines[top]), "{}", lines.join("\n"));
+    let raw: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(raw.get("sidebar_pinned_share").is_none(), "{raw}");
+    assert_eq!(ClientShellState::new(config()).sidebar_pinned_share, None);
+    crate::client::shell::preferences::remove_layout_files(&path);
+}

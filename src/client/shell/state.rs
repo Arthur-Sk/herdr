@@ -113,6 +113,10 @@ pub(super) struct ShellHitMap {
     /// The part of the sidebar the spaces and the agents share, under its top.
     pub(super) sidebar_sections: Rect,
     pub(super) sidebar_section_divider: Rect,
+    /// The sidebar's lines the pinned section stands at the bottom of.
+    pub(super) sidebar_pinned: Rect,
+    /// The pinned section's top rule, which drags.
+    pub(super) sidebar_pinned_divider: Rect,
     pub(super) sidebar_toggle: Rect,
     pub(super) new_workspace: Rect,
     pub(super) new_tab: Rect,
@@ -256,6 +260,7 @@ pub(super) struct ClientTabPress {
 pub(super) enum ClientChromeDrag {
     SidebarWidth,
     SidebarSection,
+    SidebarPinned,
     WorkspaceScrollbar {
         grab_row_offset: u16,
     },
@@ -1124,11 +1129,15 @@ pub(crate) struct ClientShellState {
     pub(super) sidebar_width_manual: bool,
     pub(super) sidebar_section_split: f32,
     pub(super) sidebar_section_split_manual: bool,
+    /// The pinned section's share of the sidebar's height once its rule is
+    /// dragged; None keeps it to its content.
+    pub(super) sidebar_pinned_share: Option<f32>,
     pub(super) agent_panel_sort_manual: bool,
     /// The spaces section folded to its header (only where the agents panel
     /// stands above it, see `sidebar::agents_above_spaces`).
     pub(super) spaces_collapsed: bool,
     pub(super) last_sidebar_divider_click: Option<std::time::Instant>,
+    pub(super) last_sidebar_pinned_click: Option<std::time::Instant>,
     pub(super) chrome_drag: Option<ClientChromeDrag>,
     pub(super) workspace_press: Option<ClientWorkspacePress>,
     pub(super) tab_press: Option<ClientTabPress>,
@@ -1328,9 +1337,14 @@ impl ClientShellState {
             sidebar_width_manual: preferences.sidebar_width.is_some(),
             sidebar_section_split,
             sidebar_section_split_manual: preferences.sidebar_section_split.is_some(),
+            sidebar_pinned_share: preferences
+                .sidebar_pinned_share
+                .filter(|share| share.is_finite())
+                .map(|share| share.clamp(0.0, 1.0)),
             agent_panel_sort_manual: agent_view.is_some(),
             spaces_collapsed: preferences.spaces_collapsed.unwrap_or(false),
             last_sidebar_divider_click: None,
+            last_sidebar_pinned_click: None,
             chrome_drag: None,
             workspace_press: None,
             tab_press: None,

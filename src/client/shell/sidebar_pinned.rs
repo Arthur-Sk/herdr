@@ -10,19 +10,52 @@ use super::login_limits::LoginTable;
 use super::render::{display_width, put_text};
 use super::{ClientShellConfig, ClientShellSnapshot, ShellHitMap};
 
+/// The fewest lines a dragged section keeps: its rule and one line.
+const MIN_DRAGGED_LINES: u16 = 2;
+
+/// The lines left above a dragged section: three each for the spaces and the agents.
+const LINES_ABOVE: u16 = 6;
+
+fn clamped_lines(height: u16, lines: u16) -> u16 {
+    let most = height.saturating_sub(LINES_ABOVE).max(MIN_DRAGGED_LINES);
+    lines.clamp(MIN_DRAGGED_LINES, most).min(height)
+}
+
+fn dragged_lines(height: u16, share: f32) -> u16 {
+    clamped_lines(height, (f32::from(height) * share).round() as u16)
+}
+
+/// The share of `sidebar` the section takes with its rule dragged to `row`.
+pub(super) fn share_at_row(sidebar: Rect, row: u16) -> Option<f32> {
+    (sidebar.height > 0).then(|| {
+        let lines = clamped_lines(sidebar.height, sidebar.bottom().saturating_sub(row));
+        f32::from(lines) / f32::from(sidebar.height)
+    })
+}
+
 /// Draws the pinned section flush with the bottom of `area` and returns the
-/// lines it takes: none when it has nothing to show. It keeps to the lower
-/// half of `area`; pinned agents past that are counted on a line.
+/// lines it takes: none when it has nothing to show. It is as high as its content
+/// within the lower half, or a dragged `share` of `area`; pins past its lines are counted.
 pub(super) fn render_pinned_section(
     buffer: &mut Buffer,
     area: Rect,
     snapshot: &ClientShellSnapshot,
     config: &ClientShellConfig,
+    share: Option<f32>,
     hits: &mut ShellHitMap,
 ) -> u16 {
-    let section = PinnedSection::fit(snapshot, config, area.width, area.height / 2);
-    let height = section.height();
+    let dragged = share.map(|share| dragged_lines(area.height, share));
+    let lines = dragged.unwrap_or(area.height / 2);
+    let section = PinnedSection::fit(snapshot, config, area.width, lines);
+    let height = match dragged {
+        Some(lines) if section.height() > 0 => lines,
+        _ => section.height(),
+    };
     let mut y = area.bottom() - height;
+    hits.sidebar_pinned = area;
+    if height > 0 {
+        hits.sidebar_pinned_divider = Rect::new(area.x, y, area.width, 1);
+    }
     let rule = |buffer: &mut Buffer, y: &mut u16| {
         super::render::render_sidebar_rule(buffer, area.x, *y, area.width, &config.palette);
         *y += 1;

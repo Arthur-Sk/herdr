@@ -288,6 +288,7 @@ pub(crate) fn render_sidebar(
             Rect::new(area.x, area.y, area.width.saturating_sub(1), area.height),
             snapshot,
             config,
+            state.sidebar_pinned_share,
             hits,
         )
     } else {

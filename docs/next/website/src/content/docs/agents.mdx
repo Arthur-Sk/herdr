@@ -161,7 +161,9 @@ Below the spaces and the agents list, in every view of the list, the sidebar kee
 
 An agent here shows its state icon, its name and its login, with its context size or when its limit lifts (`⏸ 19:30`, `⏸` alone when unknown) on the right. Short of room, the login shortens and goes before the name does.
 
-Agents in this section leave the list above, so none shows twice; a click focuses an agent as in the list, agent numbers and next/previous agent count them first, and the section takes at most the lower half of the sidebar, counting pinned agents past that on a last line (`+2 pinned`). The spaces and the agents panel share the lines above it.
+Agents in this section leave the list above, so none shows twice; a click focuses an agent as in the list, agent numbers and next/previous agent count them first, and the section is as high as its content but takes at most the lower half of the sidebar, counting pinned agents past that on a last line (`+2 pinned`). The spaces and the agents panel share the lines above it.
+
+Drag the section's top rule to make it taller or shorter. It then keeps that share of the sidebar's height as the window grows or shrinks: its parts stand right under the rule, lines left over stay empty, and pinned agents past its lines are counted as above. It keeps at least its rule and one line, and the spaces and the agents panel keep at least their headers. Double-click the rule to give the section its content's height again. The height is saved with the sidebar's width and split, so it survives reattaching and restarts.
 
 Pin the focused agent with `prefix+shift+a` (`keys.toggle_agent_pin`), which unpins a pinned one, from the menu of an agent row (**Pin**, **Unpin**, **Move pin up**, **Move pin down**), or with `herdr agent pin` and `herdr agent unpin` (see the [CLI reference](/docs/cli-reference/)). A pin stays on the agent's pane and survives restarts and live handoffs.
 

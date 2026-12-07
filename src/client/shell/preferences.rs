@@ -51,6 +51,9 @@ pub(super) struct ClientChromePreferences {
     pub(super) sidebar_width: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) sidebar_section_split: Option<f32>,
+    /// The pinned section's dragged share of the sidebar's height.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) sidebar_pinned_share: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) sidebar_collapsed: Option<bool>,
     /// The agents view as builds before the views by labels know it: one of
@@ -193,6 +196,11 @@ pub(super) fn merge(
             &base.sidebar_section_split,
             ours.sidebar_section_split,
             theirs.sidebar_section_split,
+        ),
+        sidebar_pinned_share: pick(
+            &base.sidebar_pinned_share,
+            ours.sidebar_pinned_share,
+            theirs.sidebar_pinned_share,
         ),
         sidebar_collapsed: pick(
             &base.sidebar_collapsed,
@@ -654,6 +662,30 @@ mod tests {
         assert_eq!(saved.folders.space_folder("w1"), None);
         assert!(saved.folders.muted.is_empty());
         assert!(saved.folders.collapsed_spaces.contains("A"));
+        remove_layout(&path);
+    }
+
+    #[test]
+    fn the_pinned_share_merges_like_the_section_split() {
+        let path = layout_path("pinned");
+        store(&path, arranged()).expect("store");
+        let base = load(&path).expect("layout");
+
+        let mut first = base.clone();
+        first.sidebar_pinned_share = Some(0.4);
+        store_merged(&path, &base, first).expect("first save");
+        let mut second = base.clone();
+        second.sidebar_width = Some(34);
+        let saved = store_merged(&path, &base, second).expect("second save");
+        assert_eq!(saved.sidebar_pinned_share, Some(0.4));
+        assert_eq!(saved.sidebar_width, Some(34));
+        assert_eq!(load(&path).expect("layout").sidebar_pinned_share, Some(0.4));
+
+        let mut automatic = saved.clone();
+        automatic.sidebar_pinned_share = None;
+        let saved = store_merged(&path, &saved, automatic).expect("third save");
+        assert_eq!(saved.sidebar_pinned_share, None);
+        assert!(read_raw(&path).get("sidebar_pinned_share").is_none());
         remove_layout(&path);
     }
 

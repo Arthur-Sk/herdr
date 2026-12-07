@@ -3,6 +3,7 @@ use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 
 const SELECTION_AUTOSCROLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(30);
 const SELECTION_REPAINT_INTERVAL: std::time::Duration = std::time::Duration::from_millis(16);
+const DIVIDER_DOUBLE_CLICK: std::time::Duration = std::time::Duration::from_millis(350);
 
 impl ClientShellState {
     fn set_sidebar_width_from_column(&mut self, column: u16, outcome: &mut ClientShellInput) {
@@ -41,6 +42,21 @@ impl ClientShellState {
         if (self.sidebar_section_split - ratio).abs() > f32::EPSILON {
             self.sidebar_section_split = ratio;
             self.sidebar_section_split_manual = true;
+            outcome.repaint = true;
+        }
+    }
+
+    fn set_sidebar_pinned_from_row(&mut self, row: u16, outcome: &mut ClientShellInput) {
+        let Some(share) = super::sidebar_pinned::share_at_row(self.hits.sidebar_pinned, row) else {
+            return;
+        };
+        // A press that moves is a drag, not the first half of a double click.
+        self.last_sidebar_pinned_click = None;
+        if self
+            .sidebar_pinned_share
+            .is_none_or(|current| (current - share).abs() > f32::EPSILON)
+        {
+            self.sidebar_pinned_share = Some(share);
             outcome.repaint = true;
         }
     }
@@ -1070,6 +1086,10 @@ impl ClientShellState {
                     self.set_sidebar_section_from_row(mouse.row, outcome);
                     return;
                 }
+                Some(ClientChromeDrag::SidebarPinned) => {
+                    self.set_sidebar_pinned_from_row(mouse.row, outcome);
+                    return;
+                }
                 Some(ClientChromeDrag::WorkspaceScrollbar { grab_row_offset }) => {
                     if let Some(metrics) = self.hits.workspace_scroll_metrics {
                         let offset = crate::ui::scrollbar_offset_from_drag_row(
@@ -1491,7 +1511,9 @@ impl ClientShellState {
                             );
                         }
                     }
-                    ClientChromeDrag::SidebarWidth | ClientChromeDrag::SidebarSection => {
+                    ClientChromeDrag::SidebarWidth
+                    | ClientChromeDrag::SidebarSection
+                    | ClientChromeDrag::SidebarPinned => {
                         self.persist_chrome_preferences(outcome);
                     }
                     ClientChromeDrag::WorkspaceScrollbar { .. }
@@ -2175,9 +2197,9 @@ impl ClientShellState {
                 }
                 if super::contains(self.hits.sidebar_divider, point) {
                     let now = std::time::Instant::now();
-                    let double_click = self.last_sidebar_divider_click.is_some_and(|last| {
-                        now.duration_since(last) <= std::time::Duration::from_millis(350)
-                    });
+                    let double_click = self
+                        .last_sidebar_divider_click
+                        .is_some_and(|last| now.duration_since(last) <= DIVIDER_DOUBLE_CLICK);
                     self.last_sidebar_divider_click = Some(now);
                     if double_click {
                         self.sidebar_width = self.config.sidebar_width;
@@ -2195,6 +2217,21 @@ impl ClientShellState {
                 if super::contains(self.hits.sidebar_section_divider, point) {
                     self.chrome_drag = Some(ClientChromeDrag::SidebarSection);
                     self.set_sidebar_section_from_row(mouse.row, outcome);
+                    return;
+                }
+                if super::contains(self.hits.sidebar_pinned_divider, point) {
+                    let now = std::time::Instant::now();
+                    let double_click = self
+                        .last_sidebar_pinned_click
+                        .is_some_and(|last| now.duration_since(last) <= DIVIDER_DOUBLE_CLICK);
+                    self.last_sidebar_pinned_click = Some(now);
+                    if double_click {
+                        self.sidebar_pinned_share = None;
+                        outcome.repaint = true;
+                        self.persist_chrome_preferences(outcome);
+                    } else {
+                        self.chrome_drag = Some(ClientChromeDrag::SidebarPinned);
+                    }
                     return;
                 }
                 if super::contains(self.hits.workspace_scrollbar, point) {
