@@ -1941,6 +1941,11 @@ pub fn process_start_token(pid: u32) -> Option<u64> {
     ProcessIdentity::open(pid)?.creation_time()
 }
 
+/// Windows has no process groups.
+pub fn process_group_id(_pid: u32) -> Option<u32> {
+    None
+}
+
 /// Returns `pid` while that same process, matched by its creation time, is
 /// still running for the pane shell `shell_pid`. Windows has no job control,
 /// so the process stands in for its own group.

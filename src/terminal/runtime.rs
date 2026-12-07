@@ -594,6 +594,10 @@ impl TerminalRuntime {
         self.0.child_pid()
     }
 
+    pub(crate) fn foreground_job_includes(&self, pid: u32) -> Option<bool> {
+        self.0.foreground_job_includes(pid)
+    }
+
     pub(crate) fn current_size(&self) -> (u16, u16) {
         self.0.current_size()
     }

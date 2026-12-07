@@ -523,6 +523,11 @@ crate::cli::projection::cli_params! {
         /// first element must be a plain command name.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         pub resume_argv: Option<Vec<String>> => Field::new(None).input(binding::resume()),
+        /// Process id of the agent whose session this is. When given, the
+        /// report applies only while that process belongs to the pane's
+        /// foreground job; an agent started by another one in the pane does not.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub agent_pid: Option<u32> => Field::new(None::<u32>),
     }
 }
 

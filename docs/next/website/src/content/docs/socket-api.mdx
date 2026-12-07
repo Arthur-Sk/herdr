@@ -742,6 +742,8 @@ Both methods accept an optional `resume_argv` array with the command that resume
 }
 ```
 
+`pane.report_agent_session` also accepts an optional `agent_pid`: the process id of the agent whose session it reports. When it is given and Herdr knows the job in front of the pane's terminal, the report is applied only if that process belongs to that job; otherwise it fails with `not_pane_agent`. An agent that another agent started in the pane (a print-mode run from its shell tool, an agent inside a terminal multiplexer launched there) inherits the pane id, and this keeps its session from replacing the pane's own.
+
 `pane.get`, `pane.list`, `agent.get`, and `agent.list` expose a read-only `agent_session` object when Herdr has a stored native session reference:
 
 ```json

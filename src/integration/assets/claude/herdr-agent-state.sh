@@ -3,7 +3,7 @@
 # managed by herdr; reinstalling or updating the integration overwrites this file.
 # add custom hooks beside this file instead of editing it.
 # HERDR_INTEGRATION_ID=claude
-# HERDR_INTEGRATION_VERSION=12
+# HERDR_INTEGRATION_VERSION=13
 
 set -eu
 
@@ -149,32 +149,39 @@ def process_argv(pid):
         return [arg.decode("utf-8", "surrogateescape") for arg in handle.read().split(b"\0")[:-1]]
 
 
-def claude_launch_args():
-    """Arguments of the Claude process running this hook, or [] when unknown."""
+def claude_process():
+    """Pid and arguments of the Claude process running this hook.
+
+    Claude Code gives its hooks its pid in CLAUDE_PID, and a claude it starts
+    inherits that value, so the nearest ancestor that is Claude by name or by
+    that pid wins. Without /proc only CLAUDE_PID is known.
+    """
     claude_pid = os.environ.get("CLAUDE_PID", "")
-    if claude_pid.isdigit():
-        try:
-            return process_argv(int(claude_pid))[1:]
-        except OSError:
-            pass
     pid = os.getppid()
     for _ in range(8):
         if pid <= 1:
-            return []
+            break
         try:
             argv = process_argv(pid)
             with open(f"/proc/{pid}/comm", encoding="utf-8") as handle:
                 comm = handle.read().strip()
         except OSError:
-            return []
-        if argv and (comm == "claude" or os.path.basename(argv[0]) == "claude"):
-            return argv[1:]
+            break
+        if str(pid) == claude_pid or (
+            argv and (comm == "claude" or os.path.basename(argv[0]) == "claude")
+        ):
+            return pid, argv[1:]
         try:
             with open(f"/proc/{pid}/stat", encoding="utf-8") as handle:
                 pid = int(handle.read().rsplit(")", 1)[1].split()[1])
         except (OSError, ValueError, IndexError):
-            return []
-    return []
+            break
+    if claude_pid.isdigit() and not os.path.isdir("/proc/self"):
+        return int(claude_pid), []
+    return None, []
+
+
+claude_pid, claude_args = claude_process()
 
 
 def kept_launch_options(args):
@@ -251,7 +258,7 @@ def valid_resume_argv(argv):
 
 
 def build_resume_argv():
-    options = kept_launch_options(claude_launch_args())
+    options = kept_launch_options(claude_args)
     if options is None:
         return None
     command = resume_command()
@@ -279,6 +286,8 @@ def build_request():
         params["session_start_source"] = session_start_source
     if resume_argv:
         params["resume_argv"] = resume_argv
+    if claude_pid:
+        params["agent_pid"] = claude_pid
     return {
         "id": f"{source}:{int(time.time() * 1000)}:{random.randrange(1_000_000):06d}",
         "method": "pane.report_agent_session",

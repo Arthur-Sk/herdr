@@ -3844,6 +3844,22 @@ impl PaneRuntime {
         (pid > 0).then_some(pid)
     }
 
+    /// Whether `pid` belongs to the job in front of the pane's terminal; None
+    /// when that job is unknown.
+    pub(crate) fn foreground_job_includes(&self, pid: u32) -> Option<bool> {
+        #[cfg(unix)]
+        {
+            let foreground = self.io.foreground_process_group_id()?;
+            Some(crate::platform::process_group_id(pid) == Some(foreground))
+        }
+
+        #[cfg(not(unix))]
+        {
+            let _ = pid;
+            None
+        }
+    }
+
     pub fn follow_cwd(&self) -> Option<std::path::PathBuf> {
         #[cfg(unix)]
         {

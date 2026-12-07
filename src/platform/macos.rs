@@ -932,6 +932,12 @@ pub fn process_start_token(pid: u32) -> Option<u64> {
     process_bsdinfo(pid).map(|info| bsdinfo_start_token(&info))
 }
 
+/// Process group of the live process `pid`.
+pub fn process_group_id(pid: u32) -> Option<u32> {
+    let process = process_bsdinfo(pid)?;
+    (process.pbi_status != libc::SZOMB && process.pbi_pgid > 0).then_some(process.pbi_pgid)
+}
+
 /// Process group of `pid` while that same process, matched by its start
 /// token, is alive on the terminal of the pane shell `shell_pid`. A stopped or
 /// backgrounded job still counts.

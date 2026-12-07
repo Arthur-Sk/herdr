@@ -7971,6 +7971,7 @@ fn api_report_agent_stores_valid_resume_argv_and_rejects_invalid() {
                     agent_session_path: None,
                     session_start_source: None,
                     resume_argv: Some(vec!["intruder".into()]),
+                    agent_pid: None,
                 },
             ),
         },
@@ -8013,6 +8014,7 @@ fn api_resume_argv_is_ignored_when_its_session_report_is_refused() {
             agent_session_path: None,
             session_start_source: None,
             resume_argv: Some(vec!["claude".into(), "--resume".into(), session.into()]),
+            agent_pid: None,
         })
     };
 
@@ -8026,6 +8028,123 @@ fn api_resume_argv_is_ignored_when_its_session_report_is_refused() {
         terminal.reported_resume().unwrap().argv,
         vec!["claude", "--resume", "session-a"]
     );
+}
+
+/// A claude started from inside a pane (`claude -p` from an agent's shell
+/// tool, a claude in a tmux launched there) inherits the pane id and reports
+/// its own session. Only the job in front of the pane's terminal may set the
+/// pane's session.
+#[cfg(unix)]
+#[test]
+fn a_session_report_from_outside_the_pane_foreground_job_is_refused() {
+    use std::os::unix::process::CommandExt;
+
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(1)
+        .enable_all()
+        .build()
+        .expect("test runtime");
+    let _runtime_guard = rt.enter();
+    let (writer, _control_rx, _render_rx) = test_client_writer();
+    let (mut server, pane_id) = completion_guard_server(writer);
+    let public_pane_id = server.app.public_pane_id(0, pane_id).unwrap();
+    let terminal_id = server.app.state.workspaces[0].tabs[0].panes[&pane_id]
+        .attached_terminal_id
+        .clone();
+    let (events, _event_rx) = tokio::sync::mpsc::channel(8);
+    let runtime = crate::terminal::TerminalRuntime::spawn_shell_command(
+        pane_id,
+        24,
+        80,
+        std::env::temp_dir(),
+        "exec sleep 30",
+        &crate::pane::PaneLaunchEnv::default(),
+        crate::pane::AgentDetection::Disabled,
+        0,
+        crate::terminal_theme::TerminalTheme::default(),
+        None,
+        events,
+        std::sync::Arc::new(tokio::sync::Notify::new()),
+        std::sync::Arc::new(crate::render_signal::RenderSignal::new()),
+    )
+    .expect("spawn pane");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let agent_pid = loop {
+        let ready = runtime
+            .child_pid()
+            .filter(|pid| runtime.foreground_job_includes(*pid) == Some(true));
+        if let Some(pid) = ready {
+            break pid;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the pane's job never came to the front"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    server
+        .app
+        .terminal_runtimes
+        .insert(terminal_id.clone(), runtime);
+    server.handle_internal_event_with_forwarding(AppEvent::AgentProcessDetected {
+        pane_id,
+        agent: crate::detect::Agent::Claude,
+        observed_at: Instant::now(),
+    });
+    let mut nested = std::process::Command::new("sleep");
+    nested.arg("30");
+    // SAFETY: setsid is async-signal-safe and touches only the child.
+    unsafe {
+        nested.pre_exec(|| {
+            libc::setsid();
+            Ok(())
+        });
+    }
+    let mut nested = nested.spawn().expect("spawn nested agent");
+    let mut report = |pid: u32, session: &str| {
+        let (respond_to, response_rx) = std::sync::mpsc::channel();
+        server.handle_api_request_with_shutdown_check(api::ApiRequestMessage {
+            request: api::schema::Request {
+                id: "session".into(),
+                method: api::schema::Method::PaneReportAgentSession(
+                    api::schema::PaneReportAgentSessionParams {
+                        pane_id: public_pane_id.clone(),
+                        source: "herdr:claude".into(),
+                        agent: "claude".into(),
+                        seq: None,
+                        agent_session_id: Some(session.into()),
+                        agent_session_path: None,
+                        session_start_source: None,
+                        resume_argv: None,
+                        agent_pid: Some(pid),
+                    },
+                ),
+            },
+            respond_to,
+            response_write_complete: None,
+        });
+        let response = response_rx
+            .recv_timeout(Duration::from_millis(100))
+            .unwrap();
+        let current = server.app.state.terminals[&terminal_id]
+            .session_ref_is_current(&crate::agent_resume::AgentSessionRef::id(session).unwrap());
+        (response, current)
+    };
+
+    let (response, current) = report(agent_pid, "own-session");
+    assert!(!response.contains("error"), "{response}");
+    assert!(current);
+    for outsider in [nested.id(), std::process::id()] {
+        let (response, current) = report(outsider, "nested-session");
+        assert!(response.contains("not_pane_agent"), "{response}");
+        assert!(!current, "pid {outsider} took the pane's session");
+    }
+
+    let _ = nested.kill();
+    let _ = nested.wait();
+    if let Some(runtime) = server.app.terminal_runtimes.remove(&terminal_id) {
+        runtime.shutdown();
+    }
 }
 
 /// The Claude hook reports its transcript with the session; the server reads
@@ -8069,6 +8188,7 @@ fn claude_session_report_brings_the_transcript_question_to_the_row() {
             agent_session_path: Some(transcript.display().to_string()),
             session_start_source: None,
             resume_argv: Some(vec!["claude".into(), "--resume".into(), "session-q".into()]),
+            agent_pid: None,
         }),
     );
 
@@ -8161,6 +8281,7 @@ fn claude_insight_and_todo_are_read_through_the_agent_api() {
             agent_session_path: Some(transcript.display().to_string()),
             session_start_source: None,
             resume_argv: Some(resume_argv.clone()),
+            agent_pid: None,
         }),
     );
     assert!(server
@@ -8342,6 +8463,7 @@ fn completion_guard_api_session_replacement_does_not_notify_finished() {
                     agent_session_id: None,
                     agent_session_path: Some(new_session.clone()),
                     resume_argv: None,
+                    agent_pid: None,
                     session_start_source: Some(reason.into()),
                 }),
             );

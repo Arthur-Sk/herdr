@@ -1647,6 +1647,16 @@ impl App {
         if let Err(message) = validate_optional_resume_argv(params.resume_argv.as_deref()) {
             return encode_error(id, "invalid_resume_argv", message);
         }
+        if params
+            .agent_pid
+            .is_some_and(|pid| !self.pane_foreground_job_may_include(ws_idx, pane_id, pid))
+        {
+            return encode_error(
+                id,
+                "not_pane_agent",
+                "the reporting agent does not run in the pane's foreground job",
+            );
+        }
         let report_is_newer = self
             .pane_terminal(ws_idx, pane_id)
             .is_some_and(|terminal| terminal.hook_report_is_newer(&params.source, params.seq));
@@ -1702,6 +1712,21 @@ impl App {
             self.pane_terminal(ws_idx, pane_id)
                 .is_some_and(|terminal| terminal.session_ref_is_current(session_ref))
         })
+    }
+
+    /// False only when the pane's foreground job is known and `pid` is not in
+    /// it: a `claude -p` an agent ran, or a claude inside a tmux started from
+    /// the pane, inherits the pane id but is not the pane's agent.
+    fn pane_foreground_job_may_include(
+        &self,
+        ws_idx: usize,
+        pane_id: crate::layout::PaneId,
+        pid: u32,
+    ) -> bool {
+        self.state
+            .runtime_for_pane_in_workspace(&self.terminal_runtimes, ws_idx, pane_id)
+            .and_then(|runtime| runtime.foreground_job_includes(pid))
+            != Some(false)
     }
 
     fn pane_terminal(

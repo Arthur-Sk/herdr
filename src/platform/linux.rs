@@ -673,6 +673,12 @@ pub fn process_start_token(pid: u32) -> Option<u64> {
     process_job_stat(pid).map(|stat| stat.start_time)
 }
 
+/// Process group of the live process `pid`.
+pub fn process_group_id(pid: u32) -> Option<u32> {
+    let stat = process_job_stat(pid)?;
+    (!matches!(stat.state, 'Z' | 'X') && stat.pgrp > 0).then_some(stat.pgrp as u32)
+}
+
 /// Process group of `pid` while that same process, matched by its start
 /// token, is alive in the terminal session of the pane shell `shell_pid`.
 /// A stopped or backgrounded job still counts.

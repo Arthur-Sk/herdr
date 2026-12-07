@@ -3110,6 +3110,15 @@
             "agent": {
               "type": "string"
             },
+            "agent_pid": {
+              "description": "Process id of the agent whose session this is. When given, the\nreport applies only while that process belongs to the pane's\nforeground job; an agent started by another one in the pane does not.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "agent_session_id": {
               "type": [
                 "string",

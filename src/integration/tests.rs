@@ -5349,6 +5349,36 @@ fn run_claude_session_hook_with(
     replies: &[&str],
     export_claude_pid: bool,
 ) -> Vec<Value> {
+    let launch = if export_claude_pid {
+        ClaudeHookLaunch::ClaudePid
+    } else {
+        ClaudeHookLaunch::Ancestors
+    };
+    run_claude_hook(config_dir, launch_args, replies, launch).0
+}
+
+/// How the stand-in Claude starts the hook.
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClaudeHookLaunch {
+    /// It exports CLAUDE_PID and is named like a Node launcher, so only the
+    /// CLAUDE_PID lookup (not the ancestor walk) can find its arguments.
+    ClaudePid,
+    /// No CLAUDE_PID: the hook finds Claude among its ancestors.
+    Ancestors,
+    /// It exports CLAUDE_PID and starts a second claude that runs the hook
+    /// with that CLAUDE_PID inherited, as a `claude -p` an agent runs does.
+    Nested,
+}
+
+/// The requests the hook sent, and the pid of the claude that ran it.
+#[cfg(target_os = "linux")]
+fn run_claude_hook(
+    config_dir: Option<&std::path::Path>,
+    launch_args: &[&str],
+    replies: &[&str],
+    launch: ClaudeHookLaunch,
+) -> (Vec<Value>, u32) {
     use std::io::{BufRead, BufReader};
     use std::os::unix::fs::PermissionsExt;
     use std::os::unix::net::UnixListener;
@@ -5364,9 +5394,11 @@ fn run_claude_session_hook_with(
 
     let bin = base.join("bin");
     fs::create_dir_all(&bin).unwrap();
-    // With CLAUDE_PID the stand-in is named like a Node launcher, so only the
-    // CLAUDE_PID lookup (not the ancestor walk) can find its arguments.
-    let claude_bin = bin.join(if export_claude_pid { "node" } else { "claude" });
+    let claude_bin = bin.join(if launch == ClaudeHookLaunch::ClaudePid {
+        "node"
+    } else {
+        "claude"
+    });
     fs::copy("/bin/sh", &claude_bin).unwrap();
     let identity = bin.join("claude-cc");
     fs::write(&identity, "#!/bin/sh\nexit 0\n").unwrap();
@@ -5440,16 +5472,22 @@ fn run_claude_session_hook_with(
         requests
     });
 
-    let script = format!(
-        "{}sh '{}' session < '{}'; exit $?",
-        if export_claude_pid {
-            "CLAUDE_PID=$$ "
-        } else {
-            ""
-        },
+    let hook = format!(
+        "sh '{}' session < '{}'; exit $?",
         installed.hook_path.display(),
         input.display()
     );
+    let inner_pid_file = base.join("inner.pid");
+    let script = match launch {
+        ClaudeHookLaunch::ClaudePid => format!("CLAUDE_PID=$$ {hook}"),
+        ClaudeHookLaunch::Ancestors => hook,
+        ClaudeHookLaunch::Nested => format!(
+            "CLAUDE_PID=$$ '{}' -c \"echo \\$\\$ > '{}'; {}\"; exit $?",
+            claude_bin.display(),
+            inner_pid_file.display(),
+            hook.replace('$', "\\$")
+        ),
+    };
     let mut command = Command::new(&claude_bin);
     command
         .arg("-c")
@@ -5465,13 +5503,24 @@ fn run_claude_session_hook_with(
     if let Some(config_dir) = config_dir {
         command.env("CLAUDE_CONFIG_DIR", config_dir);
     }
-    let status = command.status();
+    let status = command.spawn().and_then(|mut child| {
+        let pid = child.id();
+        child.wait().map(|status| (status, pid))
+    });
     let requests = recorder.join();
+    let inner_pid = fs::read_to_string(&inner_pid_file)
+        .ok()
+        .and_then(|pid| pid.trim().parse::<u32>().ok());
     let _ = fs::remove_file(&socket_path);
     let _ = fs::remove_dir_all(base);
     drop(lock);
-    assert!(status.unwrap().success());
-    requests.unwrap()
+    let (status, outer_pid) = status.unwrap();
+    assert!(status.success());
+    let claude_pid = match launch {
+        ClaudeHookLaunch::Nested => inner_pid.expect("inner claude pid"),
+        _ => outer_pid,
+    };
+    (requests.unwrap(), claude_pid)
 }
 
 #[cfg(target_os = "linux")]
@@ -5561,6 +5610,26 @@ fn claude_hook_finds_claude_among_its_ancestors_without_claude_pid() {
             "11111111-2222-3333-4444-555555555555"
         ]
     );
+}
+
+/// Herdr applies a session report only from the pane's own agent process, so
+/// the hook names the claude that runs it: found by CLAUDE_PID or among its
+/// ancestors, and for a claude another one started, the nearer one even with
+/// the outer one's CLAUDE_PID inherited.
+#[cfg(target_os = "linux")]
+#[test]
+fn claude_hook_reports_the_pid_of_the_claude_that_runs_it() {
+    for launch in [
+        ClaudeHookLaunch::ClaudePid,
+        ClaudeHookLaunch::Ancestors,
+        ClaudeHookLaunch::Nested,
+    ] {
+        let (requests, claude_pid) = run_claude_hook(None, &[], &[OK_REPLY], launch);
+        assert_eq!(
+            requests[0]["params"]["agent_pid"].as_u64(),
+            Some(u64::from(claude_pid))
+        );
+    }
 }
 
 #[cfg(target_os = "linux")]
