@@ -9,7 +9,7 @@ iso() { env -u HERDR_SOCKET_PATH -u HERDR_PANE_ID -u HERDR_ENV -u HERDR_TAB_ID -
 case "${1:-}" in
 start)
   BIN=$2; W=${3:-160}
-  SW=${4:-36}; rm -rf "$X"; mkdir -p "$H/bin"; cp /usr/bin/sleep "$H/bin/claude"; mkdir -p "$X/herdr"; sed "s/^\[ui\]$/[ui]\nsidebar_width = $SW/" ~/.config/herdr/config.toml > "$X/herdr/config.toml"
+  SW=${4:-36}; rm -rf "$X"; mkdir -p "$H/bin"; cp /usr/bin/sleep "$H/bin/claude"; mkdir -p "$X/herdr"; sed -e '/^sidebar_\(max_\)\?width *=/d' -e "s/^\[ui\]$/[ui]\nsidebar_width = $SW\nsidebar_max_width = $SW/" ~/.config/herdr/config.toml > "$X/herdr/config.toml"
   herdr agent list > "$H/live-agents.json" 2>/dev/null
   herdr pane list > "$H/live-panes.json" 2>/dev/null; herdr agent labels > "$H/live-labels.json" 2>/dev/null
   tmux -L $SOCK new-session -d -s ui -x "$W" -y 50 "env -u HERDR_SOCKET_PATH -u HERDR_PANE_ID -u HERDR_ENV -u HERDR_TAB_ID -u HERDR_WORKSPACE_ID -u HERDR_SCOPED -u HERDR_BIN_PATH XDG_CONFIG_HOME=$X $BIN"
