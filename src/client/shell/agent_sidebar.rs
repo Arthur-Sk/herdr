@@ -1096,6 +1096,7 @@ pub(super) fn render_agent_row_at(
             .filter(|_| index + 1 == line_count)
             .filter(|(badge, _)| display_width(badge) + indent + 4 <= rect.width as usize);
         let badge_width = badge.map_or(0, |(badge, _)| display_width(badge)) as u16;
+        let badge_gap = if badge.is_some() { BADGE_GAP } else { 0 };
         let mut spans = vec![ratatui::text::Span::raw(" ".repeat(indent))];
         spans.extend(crate::ui::resolved_token_spans(
             tokens,
@@ -1105,7 +1106,8 @@ pub(super) fn render_agent_row_at(
             secondary,
             secondary,
             palette,
-            rect.width.saturating_sub(indent as u16 + badge_width) as usize,
+            rect.width
+                .saturating_sub(indent as u16 + badge_width + badge_gap) as usize,
         ));
         let y = rect.y + index as u16;
         Paragraph::new(Line::from(spans))
@@ -1127,6 +1129,9 @@ pub(super) fn render_agent_row_at(
         }
     }
 }
+
+/// Blank cells between an agent row's text and the badge at its right end.
+const BADGE_GAP: u16 = 1;
 
 /// What marks an agent that asks the person something.
 pub(super) const QUESTION_ICON: &str = "?";

@@ -480,3 +480,58 @@ fn the_header_gives_each_login_with_a_live_agent_a_line() {
     assert_eq!(color_of(3, "96%"), packed(palette.red));
     assert_eq!(color_of(3, "81%"), packed(palette.peach));
 }
+
+#[test]
+fn a_right_aligned_count_keeps_a_space_before_it_at_width_36() {
+    let insight = |agent: &mut crate::protocol::ClientShellAgent, login: &str| {
+        agent.tokens.extend([
+            (
+                crate::agent_insight::LOGIN_TOKEN.to_owned(),
+                login.to_owned(),
+            ),
+            (
+                crate::agent_insight::CONTEXT_TOKEN.to_owned(),
+                "346000".to_owned(),
+            ),
+        ]);
+    };
+    let mut head = labelled(
+        "w1",
+        AgentStatus::Working,
+        &[
+            ("group", "ops"),
+            ("name", "Голова"),
+            ("role", "head"),
+            ("pin", "1"),
+        ],
+    );
+    insight(&mut head, "claude-cc-2");
+    let mut coder = labelled(
+        "w2",
+        AgentStatus::Working,
+        &[("group", "thex"), ("name", "coder")],
+    );
+    insight(&mut coder, "claude-sigis-arthur-s11");
+    let mut config = directions_config();
+    config.agents_above_spaces = true;
+    let mut state = state_with(vec![head, coder], config);
+    state.sidebar_width = 36;
+    let lines = sidebar_lines(&mut state);
+    let text = lines.join("\n");
+
+    let counted = lines
+        .iter()
+        .filter(|line| line.ends_with("346k"))
+        .collect::<Vec<_>>();
+    assert_eq!(counted.len(), 2, "{text}");
+    assert!(
+        counted[0].ends_with("Голова · head · claude-cc… 346k"),
+        "{text}"
+    );
+    for line in counted {
+        let left = line
+            .strip_suffix(" 346k")
+            .unwrap_or_else(|| panic!("{line:?}"));
+        assert!(!left.ends_with(' ') && left.contains('…'), "{line:?}");
+    }
+}
