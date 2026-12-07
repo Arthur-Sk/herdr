@@ -197,13 +197,12 @@ pub(super) fn render_collapsed(
         }
     }
     if let Some(divider_y) = divider_y {
-        put_text(
+        super::render::render_sidebar_rule(
             buffer,
             workspace_area.x,
             divider_y,
             workspace_area.width,
-            &"─".repeat(workspace_area.width as usize),
-            Style::default().fg(palette.surface_dim),
+            palette,
         );
     }
     super::endpoint_agents::render_collapsed(

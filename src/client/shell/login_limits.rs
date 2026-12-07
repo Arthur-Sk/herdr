@@ -1,7 +1,14 @@
-//! The logins at the top of the sidebar: one line per Claude login that
-//! has a live agent, with its five-hour and weekly usage
-//! ("claude-cc-2  5h 35% ↻19:30 · нед 69% ↻пт"), read from the logins the
-//! server reports with every Claude agent (`crate::agent_insight::LOGINS_TOKEN`).
+//! The logins at the top of the sidebar: a table with a line per Claude login
+//! that has a live agent, its five-hour and weekly usage and when each
+//! resets, under a dim header naming the columns. The server reports the
+//! logins with every Claude agent (`crate::agent_insight::LOGINS_TOKEN`).
+//!
+//! ```text
+//!              5ч  сброс   нед  сброс
+//! claude       9%  23:40   65%  пт 09
+//! claude-cc     –          99%  чт 21
+//! claude-cc-2   ⏸  19:30   80%  пт 14
+//! ```
 
 use ratatui::{
     buffer::Buffer,
@@ -22,8 +29,13 @@ const WEEKDAYS: [&str; 7] = ["пн", "вт", "ср", "чт", "пт", "сб", "в
 /// 1970-01-01 was a Thursday.
 const EPOCH_WEEKDAY: i64 = 3;
 const DAY_SECS: u64 = 86_400;
-const RESET_MARK: &str = "↻";
+/// A week reset further away shows its date: its weekday would be today's.
+const WEEKDAY_SPAN_SECS: u64 = 6 * DAY_SECS;
 const UNKNOWN: &str = "–";
+const PERCENT_WIDTH: usize = 4;
+/// "23:40", "пт 09", "14.12", "login".
+const TIME_WIDTH: usize = 5;
+const COLUMN_GAP: usize = 2;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum UsageLevel {
@@ -47,7 +59,7 @@ impl UsageLevel {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Tone {
     Login,
-    /// Labels, separators, reset times and unknown values.
+    /// The header, reset times, unknown values and the space between columns.
     Muted,
     Usage(UsageLevel),
 }
@@ -65,39 +77,63 @@ impl Piece {
             tone,
         }
     }
+
+    fn blank() -> Self {
+        Self::new("", Tone::Muted)
+    }
+
+    fn width(&self) -> usize {
+        display_width(&self.text) as usize
+    }
 }
 
-/// How much a line tells. The header takes the richest detail that fits
-/// every line, so the login column stays aligned.
+/// A login's cells, or the header's, before the columns are sized.
+struct Row {
+    login: String,
+    five_hour: Piece,
+    five_hour_reset: Piece,
+    week: Piece,
+    week_reset: Piece,
+}
+
+impl Row {
+    fn header() -> Self {
+        let name = |text: &str| Piece::new(text, Tone::Muted);
+        Self {
+            login: String::new(),
+            five_hour: name("5ч"),
+            five_hour_reset: name("сброс"),
+            week: name("нед"),
+            week_reset: name("сброс"),
+        }
+    }
+}
+
+/// Which columns a table keeps and how it spends the width.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Detail {
+    /// A blank column before the logins, in line with the agents' icons.
+    margin: bool,
     /// "claude-cc" rather than "cc".
     full_login: bool,
-    /// Spaces between the login column and the usage.
-    gap: usize,
     five_hour_reset: bool,
     week_reset: bool,
 }
 
+/// The richest first: shorter logins before fewer columns.
 fn details() -> impl Iterator<Item = Detail> {
-    [true, false]
+    [(true, true), (true, false), (false, false)]
         .into_iter()
-        .flat_map(|full_login| {
-            [true, false].into_iter().flat_map(move |week_reset| {
-                [2, 1].into_iter().map(move |gap| Detail {
+        .flat_map(|(five_hour_reset, week_reset)| {
+            [true, false].into_iter().flat_map(move |full_login| {
+                [true, false].into_iter().map(move |margin| Detail {
+                    margin,
                     full_login,
-                    gap,
-                    five_hour_reset: true,
+                    five_hour_reset,
                     week_reset,
                 })
             })
         })
-        .chain(std::iter::once(Detail {
-            full_login: false,
-            gap: 1,
-            five_hour_reset: false,
-            week_reset: false,
-        }))
 }
 
 /// The logins with a live agent, in the header's order.
@@ -118,36 +154,30 @@ fn login_rank(login: &str) -> usize {
         .unwrap_or(LEADING_LOGINS.len())
 }
 
-/// The lines for `logins` at the richest detail that fits `width` columns;
-/// the poorest when nothing fits, to be clipped.
+/// The header and a line per login, at the richest detail that fits `width`
+/// columns; the poorest when nothing fits, to be clipped. None for no logins.
 pub(super) fn fitting_lines(
     logins: &[LoginStatus],
     width: usize,
     now: u64,
     utc_offset_secs: i64,
 ) -> Vec<Vec<Piece>> {
-    let mut lines = Vec::new();
-    for detail in details() {
-        let login_width = logins
-            .iter()
-            .map(|status| display_width(login_name(&status.login, detail)) as usize)
-            .max()
-            .unwrap_or(0);
-        lines = logins
-            .iter()
-            .map(|status| login_line(status, login_width, detail, now, utc_offset_secs))
-            .collect::<Vec<_>>();
-        if lines.iter().all(|line| line_width(line) <= width) {
-            break;
-        }
+    if logins.is_empty() {
+        return Vec::new();
     }
-    lines
-}
-
-fn line_width(line: &[Piece]) -> usize {
-    line.iter()
-        .map(|piece| display_width(&piece.text) as usize)
-        .sum()
+    let rows = logins
+        .iter()
+        .map(|status| login_row(status, now, utc_offset_secs))
+        .collect::<Vec<_>>();
+    let detail = details()
+        .find(|detail| table_width(&rows, *detail) <= width)
+        .or_else(|| details().last())
+        .expect("a detail");
+    let login_width = login_column_width(&rows, detail);
+    std::iter::once(&Row::header())
+        .chain(&rows)
+        .map(|row| table_line(row, login_width, detail))
+        .collect()
 }
 
 fn login_name(login: &str, detail: Detail) -> &str {
@@ -158,70 +188,127 @@ fn login_name(login: &str, detail: Detail) -> &str {
     }
 }
 
-fn login_line(
-    status: &LoginStatus,
-    login_width: usize,
-    detail: Detail,
-    now: u64,
-    utc_offset_secs: i64,
-) -> Vec<Piece> {
-    let login = login_name(&status.login, detail);
-    let padding = login_width.saturating_sub(display_width(login) as usize) + detail.gap;
-    let mut line = vec![
-        Piece::new(format!("{login}{}", " ".repeat(padding)), Tone::Login),
-        Piece::new("5h ", Tone::Muted),
-    ];
+/// The longest login, and a space after it when a five-hour cell fills its
+/// column.
+fn login_column_width(rows: &[Row], detail: Detail) -> usize {
+    let longest = rows
+        .iter()
+        .map(|row| display_width(login_name(&row.login, detail)) as usize)
+        .max()
+        .unwrap_or(0);
+    let full = rows
+        .iter()
+        .any(|row| row.five_hour.width() >= PERCENT_WIDTH);
+    longest + usize::from(full)
+}
+
+fn table_width(rows: &[Row], detail: Detail) -> usize {
+    let time_column = COLUMN_GAP + TIME_WIDTH;
+    usize::from(detail.margin)
+        + login_column_width(rows, detail)
+        + PERCENT_WIDTH
+        + usize::from(detail.five_hour_reset) * time_column
+        + COLUMN_GAP
+        + PERCENT_WIDTH
+        + usize::from(detail.week_reset) * time_column
+}
+
+fn table_line(row: &Row, login_width: usize, detail: Detail) -> Vec<Piece> {
+    let mut line = Vec::new();
+    let pad = |line: &mut Vec<Piece>, cells: usize| {
+        if cells > 0 {
+            line.push(Piece::new(" ".repeat(cells), Tone::Muted));
+        }
+    };
+    pad(&mut line, usize::from(detail.margin));
+    let login = login_name(&row.login, detail);
+    if !login.is_empty() {
+        line.push(Piece::new(login, Tone::Login));
+    }
+    pad(
+        &mut line,
+        login_width.saturating_sub(display_width(login) as usize),
+    );
+    let percent = |line: &mut Vec<Piece>, piece: &Piece| {
+        pad(line, PERCENT_WIDTH.saturating_sub(piece.width()));
+        line.push(piece.clone());
+    };
+    let time = |line: &mut Vec<Piece>, piece: &Piece| {
+        pad(line, COLUMN_GAP);
+        line.push(piece.clone());
+        pad(line, TIME_WIDTH.saturating_sub(piece.width()));
+    };
+    percent(&mut line, &row.five_hour);
+    if detail.five_hour_reset {
+        time(&mut line, &row.five_hour_reset);
+    }
+    pad(&mut line, COLUMN_GAP);
+    percent(&mut line, &row.week);
+    if detail.week_reset {
+        time(&mut line, &row.week_reset);
+    }
+    while line
+        .last()
+        .is_some_and(|piece| piece.text.trim().is_empty())
+    {
+        line.pop();
+    }
+    line
+}
+
+fn login_row(status: &LoginStatus, now: u64, utc_offset_secs: i64) -> Row {
+    let current = |resets_at: Option<u64>| resets_at.is_none_or(|at| at > now);
+    let held = || {
+        Piece::new(
+            super::agent_sidebar::LIMIT_ICON,
+            Tone::Usage(UsageLevel::Danger),
+        )
+    };
+    let five_hour_percent = status
+        .five_hour_percent
+        .filter(|_| current(status.five_hour_resets_at));
     let limited_until = status
         .limited_until
         .filter(|until| *until == 0 || *until > now);
-    let current = |resets_at: Option<u64>| resets_at.is_none_or(|at| at > now);
-    if status.login_expired {
-        line.push(Piece::new("login", Tone::Usage(UsageLevel::Danger)));
-    } else if let Some(until) = limited_until {
-        line.push(Piece::new(
-            super::agent_sidebar::LIMIT_ICON,
-            Tone::Usage(UsageLevel::Danger),
-        ));
-        if detail.five_hour_reset && until > 0 {
-            line.push(Piece::new(
-                format!(" {RESET_MARK}{}", limit_lifts(until, now, utc_offset_secs)),
-                Tone::Muted,
-            ));
-        }
-    } else if let Some(percent) = status
-        .five_hour_percent
-        .filter(|_| current(status.five_hour_resets_at))
-    {
-        line.push(percent_piece(percent));
-        if let Some(at) = status
-            .five_hour_resets_at
-            .filter(|_| detail.five_hour_reset)
-        {
-            line.push(Piece::new(
-                format!(" {RESET_MARK}{}", clock(at, utc_offset_secs)),
-                Tone::Muted,
-            ));
-        }
-    } else {
-        line.push(Piece::new(UNKNOWN, Tone::Muted));
-    }
-    line.push(Piece::new(" · нед ", Tone::Muted));
-    match status
+    let (five_hour, five_hour_reset) = match (status.login_expired, limited_until) {
+        (true, _) => (held(), Piece::new("login", Tone::Usage(UsageLevel::Danger))),
+        (false, Some(0)) => match five_hour_percent {
+            Some(percent) => (percent_piece(percent), held()),
+            None => (held(), Piece::blank()),
+        },
+        (false, Some(until)) => (
+            held(),
+            Piece::new(limit_lifts(until, now, utc_offset_secs), Tone::Muted),
+        ),
+        (false, None) => match five_hour_percent {
+            Some(percent) => (
+                percent_piece(percent),
+                status.five_hour_resets_at.map_or_else(Piece::blank, |at| {
+                    Piece::new(clock(at, utc_offset_secs), Tone::Muted)
+                }),
+            ),
+            None => (Piece::new(UNKNOWN, Tone::Muted), Piece::blank()),
+        },
+    };
+    let (week, week_reset) = match status
         .week_percent
         .filter(|_| current(status.week_resets_at))
     {
-        Some(percent) => {
-            line.push(percent_piece(percent));
-            if let Some(at) = status.week_resets_at.filter(|_| detail.week_reset) {
-                line.push(Piece::new(
-                    format!(" {RESET_MARK}{}", week_resets(at, now, utc_offset_secs)),
-                    Tone::Muted,
-                ));
-            }
-        }
-        None => line.push(Piece::new(UNKNOWN, Tone::Muted)),
+        Some(percent) => (
+            percent_piece(percent),
+            status.week_resets_at.map_or_else(Piece::blank, |at| {
+                Piece::new(week_resets(at, now, utc_offset_secs), Tone::Muted)
+            }),
+        ),
+        None => (Piece::new(UNKNOWN, Tone::Muted), Piece::blank()),
+    };
+    Row {
+        login: status.login.clone(),
+        five_hour,
+        five_hour_reset,
+        week,
+        week_reset,
     }
-    line
 }
 
 fn percent_piece(percent: u8) -> Piece {
@@ -238,26 +325,30 @@ fn weekday(at: u64, utc_offset_secs: i64) -> &'static str {
     WEEKDAYS[(days + EPOCH_WEEKDAY).rem_euclid(7) as usize]
 }
 
-/// "19:30" within a day, else "пт 15:00".
+/// "пт 09".
+fn weekday_hour(at: u64, utc_offset_secs: i64) -> String {
+    let hour = (at as i64 + utc_offset_secs).rem_euclid(DAY_SECS as i64) / 3600;
+    format!("{} {hour:02}", weekday(at, utc_offset_secs))
+}
+
+/// "19:30" within a day, else "ср 12".
 fn limit_lifts(at: u64, now: u64, utc_offset_secs: i64) -> String {
     if at <= now + DAY_SECS {
         clock(at, utc_offset_secs)
     } else {
-        format!(
-            "{} {}",
-            weekday(at, utc_offset_secs),
-            clock(at, utc_offset_secs)
-        )
+        weekday_hour(at, utc_offset_secs)
     }
 }
 
-/// "19:30" within a day, else the day: "пт".
+/// "пт 09", or "14.12" past six days.
 fn week_resets(at: u64, now: u64, utc_offset_secs: i64) -> String {
-    if at <= now + DAY_SECS {
-        clock(at, utc_offset_secs)
-    } else {
-        weekday(at, utc_offset_secs).to_owned()
+    if at <= now + WEEKDAY_SPAN_SECS {
+        return weekday_hour(at, utc_offset_secs);
     }
+    time::OffsetDateTime::from_unix_timestamp(at as i64 + utc_offset_secs).map_or_else(
+        |_| weekday_hour(at, utc_offset_secs),
+        |date| format!("{:02}.{:02}", date.day(), u8::from(date.month())),
+    )
 }
 
 fn style(tone: Tone, config: &ClientShellConfig) -> Style {
@@ -273,8 +364,8 @@ fn style(tone: Tone, config: &ClientShellConfig) -> Style {
     }
 }
 
-/// Draws a line per login with a live agent from the top of `area` and
-/// returns how many lines they take.
+/// Draws the logins' table from the top of `area` and returns how many lines
+/// it takes. Short of lines, the header goes first.
 pub(super) fn render_login_limits(
     buffer: &mut Buffer,
     area: Rect,
@@ -282,17 +373,17 @@ pub(super) fn render_login_limits(
     config: &ClientShellConfig,
 ) -> u16 {
     let logins = shown_logins(super::agent_insight_view::login_statuses(&snapshot.agents));
-    let left = area.x.saturating_add(1);
     let lines = fitting_lines(
         &logins,
-        area.right().saturating_sub(left) as usize,
+        area.width as usize,
         crate::pane_todo::unix_now(),
         crate::pane_todo::cached_local_utc_offset_secs(),
     );
-    let shown = lines.len().min(area.height as usize);
-    for (index, line) in lines.iter().take(shown).enumerate() {
+    let header = usize::from(lines.len() > area.height as usize);
+    let shown = lines.len().saturating_sub(header).min(area.height as usize);
+    for (index, line) in lines.iter().skip(header).take(shown).enumerate() {
         let y = area.y + index as u16;
-        let mut x = left;
+        let mut x = area.x;
         for piece in line {
             if x >= area.right() {
                 break;
@@ -315,9 +406,10 @@ pub(super) fn render_login_limits(
 mod tests {
     use super::*;
 
-    // 2026-12-07 10:00:00 UTC, a Monday.
+    // 2026-12-07 10:00:00 UTC, a Monday: 12:00 in Riga.
     const NOW: u64 = 1_796_637_600;
     const RIGA: i64 = 2 * 3600;
+    const HOUR: u64 = 3600;
 
     fn login(name: &str, agents: usize) -> LoginStatus {
         LoginStatus {
@@ -331,8 +423,36 @@ mod tests {
         line.iter().map(|piece| piece.text.as_str()).collect()
     }
 
-    fn widest(status: LoginStatus) -> String {
-        line_text(&fitting_lines(&[status], usize::MAX, NOW, RIGA)[0])
+    fn texts(logins: &[LoginStatus], width: usize) -> Vec<String> {
+        fitting_lines(logins, width, NOW, RIGA)
+            .iter()
+            .map(|line| line_text(line))
+            .collect()
+    }
+
+    /// The table Arthur drew for the sidebar 36 wide.
+    fn three_logins() -> Vec<LoginStatus> {
+        vec![
+            LoginStatus {
+                five_hour_percent: Some(9),
+                five_hour_resets_at: Some(NOW + 11 * HOUR + 40 * 60),
+                week_percent: Some(65),
+                week_resets_at: Some(NOW + 3 * DAY_SECS + 21 * HOUR),
+                ..login("claude", 1)
+            },
+            LoginStatus {
+                week_percent: Some(99),
+                week_resets_at: Some(NOW + 3 * DAY_SECS + 9 * HOUR),
+                ..login("claude-cc", 1)
+            },
+            LoginStatus {
+                five_hour_percent: Some(100),
+                limited_until: Some(NOW + 7 * HOUR + 30 * 60),
+                week_percent: Some(80),
+                week_resets_at: Some(NOW + 4 * DAY_SECS + 2 * HOUR),
+                ..login("claude-cc-2", 1)
+            },
+        ]
     }
 
     #[test]
@@ -346,57 +466,131 @@ mod tests {
     }
 
     #[test]
-    fn a_line_shows_both_windows_with_their_resets_and_levels() {
-        let status = LoginStatus {
-            five_hour_percent: Some(35),
-            five_hour_resets_at: Some(NOW + 3 * 3600 + 30 * 60),
-            week_percent: Some(81),
-            week_resets_at: Some(NOW + 4 * DAY_SECS),
-            ..login("claude-cc-2", 1)
-        };
-        let line = &fitting_lines(&[status], usize::MAX, NOW, RIGA)[0];
-        assert_eq!(line_text(line), "claude-cc-2  5h 35% ↻15:30 · нед 81% ↻пт");
-        let tones = line
-            .iter()
-            .filter(|piece| piece.text.ends_with('%'))
-            .map(|piece| piece.tone)
-            .collect::<Vec<_>>();
+    fn the_logins_stand_in_columns_under_a_header() {
+        // The sidebar 36 wide leaves 35 cells; 42 wide, 41 and a margin.
         assert_eq!(
-            tones,
+            texts(&three_logins(), 35),
             [
-                Tone::Usage(UsageLevel::Normal),
-                Tone::Usage(UsageLevel::Warning)
+                "             5ч  сброс   нед  сброс",
+                "claude       9%  23:40   65%  пт 09",
+                "claude-cc     –          99%  чт 21",
+                "claude-cc-2   ⏸  19:30   80%  пт 14",
+            ]
+        );
+        assert_eq!(
+            texts(&three_logins(), 41),
+            [
+                "              5ч  сброс   нед  сброс",
+                " claude       9%  23:40   65%  пт 09",
+                " claude-cc     –          99%  чт 21",
+                " claude-cc-2   ⏸  19:30   80%  пт 14",
+            ]
+        );
+        let lines = fitting_lines(&three_logins(), 35, NOW, RIGA);
+        let tone = |row: usize, text: &str| {
+            lines[row]
+                .iter()
+                .find(|piece| piece.text == text)
+                .unwrap_or_else(|| panic!("{text:?} in {:?}", line_text(&lines[row])))
+                .tone
+        };
+        assert!(lines[0].iter().all(|piece| piece.tone == Tone::Muted));
+        assert_eq!(tone(1, "9%"), Tone::Usage(UsageLevel::Normal));
+        assert_eq!(tone(1, "23:40"), Tone::Muted);
+        assert_eq!(tone(2, "99%"), Tone::Usage(UsageLevel::Danger));
+        assert_eq!(tone(3, "⏸"), Tone::Usage(UsageLevel::Danger));
+        assert_eq!(tone(3, "80%"), Tone::Usage(UsageLevel::Warning));
+    }
+
+    #[test]
+    fn narrow_tables_shorten_logins_then_drop_the_week_reset_then_the_five_hour_one() {
+        assert_eq!(
+            texts(&three_logins(), 30),
+            [
+                "        5ч  сброс   нед  сброс",
+                "claude  9%  23:40   65%  пт 09",
+                "cc       –          99%  чт 21",
+                "cc-2     ⏸  19:30   80%  пт 14",
+            ]
+        );
+        assert_eq!(
+            texts(&three_logins(), 25),
+            [
+                "         5ч  сброс   нед",
+                " claude  9%  23:40   65%",
+                " cc       –          99%",
+                " cc-2     ⏸  19:30   80%",
+            ]
+        );
+        assert_eq!(
+            texts(&three_logins(), 16),
+            [
+                "        5ч   нед",
+                "claude  9%   65%",
+                "cc       –   99%",
+                "cc-2     ⏸   80%",
             ]
         );
     }
 
     #[test]
-    fn unknown_and_passed_windows_read_as_a_dash() {
-        assert_eq!(widest(login("claude", 1)), "claude  5h – · нед –");
-        let passed = LoginStatus {
-            five_hour_percent: Some(97),
-            five_hour_resets_at: Some(NOW - 60),
-            week_percent: Some(40),
-            ..login("claude", 1)
+    fn a_limit_without_a_time_keeps_the_five_hour_usage() {
+        let held = LoginStatus {
+            five_hour_percent: Some(35),
+            five_hour_resets_at: Some(NOW + HOUR),
+            limited_until: Some(0),
+            ..login("claude-cc-2", 1)
         };
-        assert_eq!(widest(passed), "claude  5h – · нед 40%");
+        let lines = fitting_lines(&[held], 35, NOW, RIGA);
+        assert_eq!(line_text(&lines[1]), "claude-cc-2 35%  ⏸         –");
+        let tones = lines[1]
+            .iter()
+            .filter(|piece| !piece.text.trim().is_empty())
+            .map(|piece| (piece.text.as_str(), piece.tone))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            tones[1..3],
+            [
+                ("35%", Tone::Usage(UsageLevel::Normal)),
+                ("⏸", Tone::Usage(UsageLevel::Danger))
+            ]
+        );
+        let held = LoginStatus {
+            limited_until: Some(0),
+            ..login("claude-cc-2", 1)
+        };
+        assert_eq!(texts(&[held], 35)[1], "claude-cc-2   ⏸            –");
     }
 
     #[test]
-    fn a_limit_or_an_expired_login_takes_the_five_hour_place() {
-        let limited = LoginStatus {
-            five_hour_percent: Some(100),
-            limited_until: Some(NOW + 2 * DAY_SECS),
-            ..login("claude-cc", 1)
-        };
-        let line = &fitting_lines(&[limited], usize::MAX, NOW, RIGA)[0];
-        assert_eq!(line_text(line), "claude-cc  5h ⏸ ↻ср 12:00 · нед –");
-        assert_eq!(line[2].tone, Tone::Usage(UsageLevel::Danger));
+    fn an_expired_login_a_far_limit_and_unknown_or_passed_windows() {
         let expired = LoginStatus {
             login_expired: true,
             ..login("claude-cc", 1)
         };
-        assert_eq!(widest(expired), "claude-cc  5h login · нед –");
+        assert_eq!(texts(&[expired], 35)[1], " claude-cc   ⏸  login     –");
+        let weekly = LoginStatus {
+            limited_until: Some(NOW + 2 * DAY_SECS),
+            ..login("claude-cc", 1)
+        };
+        assert_eq!(texts(&[weekly], 35)[1], " claude-cc   ⏸  ср 12     –");
+        let passed = LoginStatus {
+            five_hour_percent: Some(97),
+            five_hour_resets_at: Some(NOW - 60),
+            week_percent: Some(40),
+            week_resets_at: Some(NOW + 6 * DAY_SECS + HOUR),
+            ..login("claude", 1)
+        };
+        assert_eq!(texts(&[passed], 35)[1], " claude   –          40%  13.12");
+    }
+
+    #[test]
+    fn a_full_five_hour_window_keeps_a_space_after_the_login() {
+        let full = LoginStatus {
+            five_hour_percent: Some(100),
+            ..login("claude-cc-2", 1)
+        };
+        assert_eq!(texts(&[full], 36)[1], "claude-cc-2 100%            –");
     }
 
     #[test]
@@ -414,42 +608,6 @@ mod tests {
                 .map(|status| status.login.as_str())
                 .collect::<Vec<_>>(),
             ["claude", "claude-cc-2", "claude-abc", "claude-per"]
-        );
-    }
-
-    #[test]
-    fn narrow_headers_shorten_names_and_drop_resets_together() {
-        let status = |name: &str| LoginStatus {
-            five_hour_percent: Some(35),
-            five_hour_resets_at: Some(NOW + 3600),
-            week_percent: Some(69),
-            week_resets_at: Some(NOW + 4 * DAY_SECS),
-            ..login(name, 1)
-        };
-        let logins = [status("claude"), status("claude-cc-2")];
-        let texts = |width: usize| {
-            fitting_lines(&logins, width, NOW, RIGA)
-                .iter()
-                .map(|line| line_text(line))
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(
-            texts(34),
-            [
-                "claude 5h 35% ↻13:00 · нед 69% ↻пт",
-                "cc-2   5h 35% ↻13:00 · нед 69% ↻пт",
-            ]
-        );
-        assert_eq!(
-            texts(36),
-            [
-                "claude       5h 35% ↻13:00 · нед 69%",
-                "claude-cc-2  5h 35% ↻13:00 · нед 69%",
-            ]
-        );
-        assert_eq!(
-            texts(10),
-            ["claude 5h 35% · нед 69%", "cc-2   5h 35% · нед 69%"]
         );
     }
 }

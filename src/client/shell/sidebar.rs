@@ -112,13 +112,12 @@ pub(crate) fn render_collapsed_sidebar(
     }
 
     if let Some(divider_y) = divider_y {
-        put_text(
+        super::render_sidebar_rule(
             buffer,
             workspace_area.x,
             divider_y,
             workspace_area.width,
-            &"─".repeat(workspace_area.width as usize),
-            Style::default().fg(palette.surface_dim),
+            palette,
         );
     }
 
@@ -311,14 +310,7 @@ pub(crate) fn render_sidebar(
         );
         hits.sidebar_section_divider =
             Rect::new(spaces.x, spaces.y, spaces.width, spaces.height.min(1));
-        put_text(
-            buffer,
-            spaces.x,
-            spaces.y,
-            spaces.width,
-            &"─".repeat(spaces.width as usize),
-            Style::default().fg(palette.surface_dim),
-        );
+        super::render_sidebar_rule(buffer, spaces.x, spaces.y, spaces.width, palette);
         (
             Rect::new(
                 spaces.x,

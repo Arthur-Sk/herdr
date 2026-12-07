@@ -20,14 +20,7 @@ pub(super) fn render_sidebar_top(
 ) -> u16 {
     let bottom = area.y + area.height / 2;
     let rule = |buffer: &mut Buffer, y: u16| {
-        put_text(
-            buffer,
-            area.x,
-            y,
-            area.width,
-            &"─".repeat(area.width as usize),
-            Style::default().fg(config.palette.surface_dim),
-        );
+        super::render::render_sidebar_rule(buffer, area.x, y, area.width, &config.palette);
     };
     let mut y = area.y;
     let mut parts = 0u16;

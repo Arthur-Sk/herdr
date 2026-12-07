@@ -21,6 +21,9 @@ pub(super) struct AgentRow {
     pub(super) insight: super::agent_insight_view::AgentInsightView,
     /// The head at the top of the sidebar: its name in the accent colour.
     pub(super) head: bool,
+    /// A row at the top of the sidebar: one line whose name keeps its length
+    /// while the login after it shortens.
+    pub(super) name_first: bool,
 }
 
 pub(super) struct AgentRowTodo {
@@ -755,14 +758,7 @@ pub(super) fn render_agent_panel_header(
 }
 
 fn render_agent_panel_rule(buffer: &mut Buffer, area: Rect, config: &ClientShellConfig) {
-    put_text(
-        buffer,
-        area.x,
-        area.y,
-        area.width,
-        &"─".repeat(area.width as usize),
-        Style::default().fg(config.palette.surface_dim),
-    );
+    super::render::render_sidebar_rule(buffer, area.x, area.y, area.width, &config.palette);
 }
 
 /// " agents" and, on the right, the view that a click switches.
@@ -1021,6 +1017,7 @@ pub(super) fn agent_row(
         todo: agent_todo(agent),
         insight: super::agent_insight_view::AgentInsightView::of(agent),
         head: false,
+        name_first: false,
     })
 }
 
@@ -1097,6 +1094,16 @@ pub(super) fn render_agent_row_at(
             .filter(|(badge, _)| display_width(badge) + indent + 4 <= rect.width as usize);
         let badge_width = badge.map_or(0, |(badge, _)| display_width(badge)) as u16;
         let badge_gap = if badge.is_some() { BADGE_GAP } else { 0 };
+        let text_width =
+            rect.width
+                .saturating_sub(indent as u16 + badge_width + badge_gap) as usize;
+        let fitted;
+        let tokens = if row.name_first {
+            fitted = fit_name_first(tokens, display_width(icon.0), text_width);
+            &fitted
+        } else {
+            tokens
+        };
         let mut spans = vec![ratatui::text::Span::raw(" ".repeat(indent))];
         spans.extend(crate::ui::resolved_token_spans(
             tokens,
@@ -1106,8 +1113,7 @@ pub(super) fn render_agent_row_at(
             secondary,
             secondary,
             palette,
-            rect.width
-                .saturating_sub(indent as u16 + badge_width + badge_gap) as usize,
+            text_width,
         ));
         let y = rect.y + index as u16;
         Paragraph::new(Line::from(spans))
@@ -1132,6 +1138,47 @@ pub(super) fn render_agent_row_at(
 
 /// Blank cells between an agent row's text and the badge at its right end.
 const BADGE_GAP: u16 = 1;
+/// A login shortened below this says nothing: it goes instead.
+const SHORTEST_LOGIN: usize = 4;
+/// The cells of " · " between a name and its login.
+const NAME_LOGIN_SEPARATOR: usize = 3;
+
+/// A top row's state icon, name and login fitted into `width` cells: the
+/// login shortens and then goes before the name shortens.
+fn fit_name_first(
+    tokens: &[crate::ui::ResolvedToken],
+    icon_width: usize,
+    width: usize,
+) -> Vec<crate::ui::ResolvedToken> {
+    use crate::ui::ResolvedTokenKind::{Custom, Workspace};
+
+    let name_width = tokens
+        .iter()
+        .find_map(|token| match &token.kind {
+            Workspace(name) => Some(display_width(name)),
+            _ => None,
+        })
+        .unwrap_or(0);
+    let room = width.saturating_sub(icon_width + 1);
+    let login_room = room.saturating_sub(name_width + NAME_LOGIN_SEPARATOR);
+    tokens
+        .iter()
+        .filter_map(|token| {
+            let kind = match &token.kind {
+                Workspace(name) => Workspace(crate::ui::truncate_end(name, room)),
+                Custom(login) if login_room >= SHORTEST_LOGIN.min(display_width(login)) => {
+                    Custom(crate::ui::truncate_end(login, login_room))
+                }
+                Custom(_) => return None,
+                kind => kind.clone(),
+            };
+            Some(crate::ui::ResolvedToken {
+                kind,
+                style: token.style,
+            })
+        })
+        .collect()
+}
 
 /// What marks an agent that asks the person something.
 pub(super) const QUESTION_ICON: &str = "?";
@@ -1184,16 +1231,17 @@ pub(super) fn age_label(seconds: u64) -> String {
 }
 
 /// The one badge at the right end of an agent row, the most pressing first:
-/// when a limit lifts ("⏸ 18:30"), a TODO reminder ("◷ Thu 09:00"), a large
+/// when a limit lifts ("⏸ 18:30", "⏸" alone when unknown), a TODO reminder ("◷ Thu 09:00"), a large
 /// context ("212k").
 fn row_badge(row: &AgentRow, palette: &Palette) -> Option<(String, ratatui::style::Color)> {
     use super::agent_insight_view as view;
 
     if let Some(hit) = row.insight.limit {
-        return Some((
-            format!("{LIMIT_ICON} {} ", view::limit_label(hit)),
-            palette.peach,
-        ));
+        let badge = match view::limit_label(hit) {
+            Some(lifts) => format!("{LIMIT_ICON} {lifts} "),
+            None => format!("{LIMIT_ICON} "),
+        };
+        return Some((badge, palette.peach));
     }
     if let Some(reminder) = row.todo.as_ref().and_then(|todo| todo.reminder.as_deref()) {
         return Some((format!("◷ {reminder} "), palette.mauve));

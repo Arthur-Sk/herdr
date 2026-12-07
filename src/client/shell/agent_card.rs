@@ -176,7 +176,7 @@ fn card_lines(
                 crate::agent_insight::LimitHit::Usage { resets_at: Some(_) } => format!(
                     "{} limit until {}",
                     super::agent_sidebar::LIMIT_ICON,
-                    view::limit_label(hit)
+                    view::limit_label(hit).unwrap_or_default()
                 ),
                 _ => format!(
                     "{} limit hit, reset time unknown",

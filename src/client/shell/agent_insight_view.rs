@@ -146,18 +146,18 @@ pub(super) fn short_model(model: &str) -> String {
 }
 
 /// When a limit lifts, as the row and the card show it: "18:30", "Thu 15:00",
-/// "login" for an expired login, "?" when unknown.
-pub(super) fn limit_label(hit: LimitHit) -> String {
+/// "login" for an expired login; None when unknown.
+pub(super) fn limit_label(hit: LimitHit) -> Option<String> {
     match hit {
         LimitHit::Usage {
             resets_at: Some(at),
-        } => crate::pane_todo::format_remind_at(
+        } => Some(crate::pane_todo::format_remind_at(
             at,
             crate::pane_todo::unix_now(),
             crate::pane_todo::cached_local_utc_offset_secs(),
-        ),
-        LimitHit::Usage { resets_at: None } => "?".to_owned(),
-        LimitHit::Login => "login".to_owned(),
+        )),
+        LimitHit::Usage { resets_at: None } => None,
+        LimitHit::Login => Some("login".to_owned()),
     }
 }
 

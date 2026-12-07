@@ -202,9 +202,10 @@ fn the_head_stands_at_the_top_of_the_sidebar_above_the_agents_and_spaces() {
     let frame = state.compose(SIZE.0, SIZE.1).expect("sidebar frame");
     let text = lines.join("\n");
 
-    // The head, its name bold in the accent colour, under it a rule.
+    // The head, its name bold in the accent colour and no role, under it a
+    // rule.
     assert!(
-        lines[0].contains("Head") && lines[0].contains("head"),
+        lines[0].contains("Head") && !lines[0].contains("head"),
         "{text}"
     );
     let name = &frame.cells[column_of(&lines[0], "Head")];
@@ -456,30 +457,49 @@ fn the_top_gives_each_login_with_a_live_agent_a_line_above_the_head() {
     let frame = state.compose(SIZE.0, SIZE.1).expect("sidebar frame");
     let text = lines.join("\n");
 
-    let logins = lines[0..3]
+    assert_eq!(
+        lines[0].split_whitespace().collect::<Vec<_>>(),
+        ["5ч", "сброс", "нед"]
+    );
+    let logins = lines[1..4]
         .iter()
         .map(|line| line.split_whitespace().next().unwrap_or_default())
         .collect::<Vec<_>>();
     assert_eq!(logins, ["claude", "cc", "cc-2"], "{text}");
-    assert!(
-        lines[0].contains("5h 35%") && lines[0].contains("нед 12%"),
-        "{text}"
+    assert_eq!(
+        column_of(&lines[1], "35%") + 3,
+        column_of(&lines[0], "5ч") + 2
     );
-    assert!(lines[1].contains("5h – · нед –"), "{text}");
+    assert_eq!(column_of(&lines[1], "12%"), column_of(&lines[0], "нед"));
+    assert_eq!(
+        lines[2].split_whitespace().collect::<Vec<_>>(),
+        ["cc", "–", "–"]
+    );
     assert!(!text.contains("per "), "{text}");
-    assert!(is_rule(&lines[3]), "{text}");
-    assert!(lines[4].contains("Head"), "{text}");
-    assert!(is_rule(&lines[5]), "{text}");
-    assert!(lines[6].starts_with(" agents"), "{text}");
+    assert!(is_rule(&lines[4]), "{text}");
+    assert!(lines[5].contains("Head"), "{text}");
+    assert!(is_rule(&lines[6]), "{text}");
+    assert!(lines[7].starts_with(" agents"), "{text}");
 
     let palette = &state.config.palette;
     let color_of = |row: usize, needle: &str| {
         frame.cells[row * frame.width as usize + column_of(&lines[row], needle)].fg
     };
     let packed = crate::protocol::color_to_u32;
-    assert_eq!(color_of(0, "35%"), packed(palette.text));
-    assert_eq!(color_of(2, "96%"), packed(palette.red));
-    assert_eq!(color_of(2, "81%"), packed(palette.peach));
+    assert_eq!(color_of(0, "5ч"), packed(palette.overlay0));
+    assert_eq!(color_of(1, "35%"), packed(palette.text));
+    assert_eq!(color_of(3, "96%"), packed(palette.red));
+    assert_eq!(color_of(3, "81%"), packed(palette.peach));
+
+    // Short of lines, the header goes before any login.
+    let frame = state.compose(SIZE.0, 8).expect("short frame");
+    let first = frame
+        .cells
+        .iter()
+        .take(state.sidebar_width as usize - 1)
+        .map(|cell| cell.symbol.as_str())
+        .collect::<String>();
+    assert!(first.starts_with(" claude"), "{first:?}");
 }
 
 fn agents_with_logins() -> Vec<crate::protocol::ClientShellAgent> {
@@ -825,70 +845,147 @@ fn the_top_fits_sidebars_36_and_42_wide() {
         let lines = sidebar_lines(&mut state);
         let text = lines.join("\n");
 
+        assert!(lines[0].contains("5ч  сброс   нед"), "{width}\n{text}");
+        for (row, login) in [(1, "claude "), (2, "claude-cc "), (3, "claude-cc-2 ")] {
+            assert!(
+                lines[row].trim_start().starts_with(login),
+                "{width}\n{text}"
+            );
+        }
         let rule = "─".repeat(usize::from(width) - 1);
-        for row in [3, 5, 8] {
+        for row in [4, 6, 9] {
             assert_eq!(lines[row], rule, "{width}\n{text}");
         }
-        assert!(lines[4].contains("Head"), "{width}\n{text}");
-        assert!(lines[6].contains("thex-he"), "{width}\n{text}");
-        assert!(lines[7].contains("coder"), "{width}\n{text}");
-        for row in [4, 6, 7] {
+        assert!(lines[5].contains("Head · claude"), "{width}\n{text}");
+        assert!(
+            lines[7].contains("thex-head · claude-cc"),
+            "{width}\n{text}"
+        );
+        assert!(lines[8].contains("coder · claude"), "{width}\n{text}");
+        for row in [5, 7, 8] {
             assert!(lines[row].ends_with(" 308k"), "{width}\n{text}");
         }
-        assert!(lines[9].contains("spaces"), "{width}\n{text}");
+        assert!(lines[10].contains("spaces"), "{width}\n{text}");
+
+        // The rules read as lines, in the colour of the rule above the agents.
+        let frame = state.compose(SIZE.0, SIZE.1).expect("sidebar frame");
+        let fg = |row: usize| frame.cells[row * frame.width as usize].fg;
+        let divider = lines
+            .iter()
+            .enumerate()
+            .skip(11)
+            .find(|(_, line)| is_rule(line))
+            .map(|(row, _)| row)
+            .unwrap_or_else(|| panic!("a rule above the agents\n{text}"));
+        let line_color = crate::protocol::color_to_u32(state.config.palette.surface1);
+        for row in [4, 6, 9, divider] {
+            assert_eq!(fg(row), line_color, "{width}: row {row}\n{text}");
+        }
     }
 }
 #[test]
-fn a_right_aligned_count_keeps_a_space_before_it_at_width_36() {
-    let insight = |agent: &mut crate::protocol::ClientShellAgent, login: &str| {
-        agent.tokens.extend([
-            (
-                crate::agent_insight::LOGIN_TOKEN.to_owned(),
-                login.to_owned(),
-            ),
-            (
-                crate::agent_insight::CONTEXT_TOKEN.to_owned(),
-                "346000".to_owned(),
-            ),
-        ]);
+fn a_top_row_shows_its_name_and_login_and_shortens_the_login_first() {
+    let now = crate::pane_todo::unix_now();
+    let agent = |id: &str, labels: &[(&str, &str)], login: &str, extra: &[(&str, String)]| {
+        let mut agent = labelled(id, AgentStatus::Idle, labels);
+        agent.tokens.extend(
+            [
+                (crate::agent_insight::LOGIN_TOKEN, login.to_owned()),
+                (
+                    crate::agent_insight::STOPPED_AT_TOKEN,
+                    (now - 7200).to_string(),
+                ),
+            ]
+            .into_iter()
+            .chain(extra.iter().map(|(key, value)| (*key, value.clone())))
+            .map(|(key, value)| (key.to_owned(), value)),
+        );
+        agent
     };
-    let mut head = labelled(
+    let head = agent(
         "w1",
-        AgentStatus::Working,
         &[
             ("group", "ops"),
             ("name", "Голова"),
             ("role", "head"),
             ("pin", "1"),
         ],
+        "claude",
+        &[(crate::agent_insight::CONTEXT_TOKEN, "324000".to_owned())],
     );
-    insight(&mut head, "claude-cc-2");
-    let mut coder = labelled(
+    let lifts = now + 60;
+    let mut station = agent(
         "w2",
-        AgentStatus::Working,
-        &[("group", "thex"), ("name", "coder")],
+        &[
+            ("group", "station"),
+            ("name", "STATION·голова"),
+            ("role", "direction-head"),
+        ],
+        "claude-cc-2",
+        &[(crate::agent_insight::LIMIT_TOKEN, lifts.to_string())],
     );
-    insight(&mut coder, "claude-sigis-arthur-s11");
+    pin(&mut station, 1);
+    let mut untimed = agent(
+        "w3",
+        &[
+            ("group", "thex"),
+            ("name", "THEX·голова"),
+            ("role", "direction-head"),
+        ],
+        "claude-cc",
+        &[(crate::agent_insight::LIMIT_TOKEN, "0".to_owned())],
+    );
+    pin(&mut untimed, 2);
+    let mut long = agent(
+        "w4",
+        &[
+            ("name", "Инфраструктура·ASOUP·исполнитель·2"),
+            ("role", "executor"),
+        ],
+        "claude-cc",
+        &[],
+    );
+    pin(&mut long, 3);
     let mut config = directions_config();
     config.agents_above_spaces = true;
-    let mut state = state_with(vec![head, coder], config);
+    let mut state = state_with(vec![head, station, untimed, long], config);
     state.sidebar_width = 36;
     let lines = sidebar_lines(&mut state);
     let text = lines.join("\n");
 
-    let counted = lines
-        .iter()
-        .filter(|line| line.ends_with("346k"))
-        .collect::<Vec<_>>();
-    assert_eq!(counted.len(), 2, "{text}");
-    assert!(
-        counted[0].ends_with("Голова · head · claude-cc… 346k"),
+    let lifts_at = crate::pane_todo::format_remind_at(
+        lifts,
+        now,
+        crate::pane_todo::cached_local_utc_offset_secs(),
+    );
+    let row = |name: &str| lines[line_of(&lines, name)].clone();
+    let head = row("Голова");
+    assert!(head.starts_with(" ○ Голова · claude "), "{text}");
+    assert!(head.ends_with(" 324k"), "{text}");
+    let station = row("STATION");
+    assert!(station.ends_with(&format!(" ⏸ {lifts_at}")), "{text}");
+    if lifts_at.len() == "19:30".len() {
+        assert_eq!(station, format!(" ○ STATION·голова · claud… ⏸ {lifts_at}"));
+    }
+    let untimed = row("THEX");
+    assert!(untimed.starts_with(" ○ THEX·голова · claude-cc "), "{text}");
+    assert!(untimed.ends_with(" ⏸") && !untimed.contains('?'), "{text}");
+    assert_eq!(
+        row("Инфра"),
+        " ○ Инфраструктура·ASOUP·исполнител…",
         "{text}"
     );
-    for line in counted {
-        let left = line
-            .strip_suffix(" 346k")
-            .unwrap_or_else(|| panic!("{line:?}"));
-        assert!(!left.ends_with(' ') && left.contains('…'), "{line:?}");
+    for line in &lines[..5] {
+        for noise in ["head", "executor", "idle", "waits"] {
+            assert!(!line.contains(noise), "{noise} in {line:?}\n{text}");
+        }
     }
+
+    let frame = state.compose(SIZE.0, SIZE.1).expect("sidebar frame");
+    let name = &frame.cells[column_of(&lines[0], "Голова")];
+    assert_eq!(
+        name.fg,
+        crate::protocol::color_to_u32(state.config.palette.accent)
+    );
+    assert_ne!(name.modifier & ratatui::style::Modifier::BOLD.bits(), 0);
 }

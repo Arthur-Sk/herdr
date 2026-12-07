@@ -30,6 +30,24 @@ pub(in crate::client::shell) fn render_sidebar_background(
     }
 }
 
+/// A rule across the sidebar between its sections.
+pub(in crate::client::shell) fn render_sidebar_rule(
+    buffer: &mut Buffer,
+    x: u16,
+    y: u16,
+    width: u16,
+    palette: &Palette,
+) {
+    put_text(
+        buffer,
+        x,
+        y,
+        width,
+        &"─".repeat(width as usize),
+        Style::default().fg(palette.surface1),
+    );
+}
+
 pub(super) fn render_mode_bar(
     buffer: &mut Buffer,
     pane_area: Rect,

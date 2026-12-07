@@ -325,8 +325,9 @@ fn push_order(node: &Node<'_>, order: &mut Vec<String>) {
     }
 }
 
-/// An agent row of these views: "name · role" over "login · waits 2h · tab",
-/// or all but the tab on one line.
+/// An agent row of these views: "name · role" over "login · waits 2h · tab";
+/// at the top of the sidebar (`one_line`) "name · login" alone, the state
+/// left to the icon.
 pub(super) fn labelled_agent_row(
     snapshot: &ClientShellSnapshot,
     pane_id: &str,
@@ -353,6 +354,23 @@ pub(super) fn labelled_agent_row(
             (own, _) => own.to_owned(),
         })
     });
+    let token = |kind| ResolvedToken {
+        kind,
+        style: Default::default(),
+    };
+    if one_line {
+        let login = row
+            .insight
+            .login
+            .clone()
+            .filter(|login| name.as_ref() != Some(login));
+        row.rows = vec![std::iter::once(token(ResolvedTokenKind::StateIcon))
+            .chain(name.map(|name| token(ResolvedTokenKind::Workspace(name))))
+            .chain(login.map(|login| token(ResolvedTokenKind::Custom(login))))
+            .collect()];
+        row.name_first = true;
+        return Some(row);
+    }
     let standing = Standing::of(agent);
     let wait = waited_since(agent).and_then(|since| {
         let age =
@@ -369,10 +387,6 @@ pub(super) fn labelled_agent_row(
         .find(|tab| tab.tab_id == agent.tab_id)
         .map(|tab| tab.label.clone())
         .or_else(|| agent.terminal_title_stripped.clone());
-    let token = |kind| ResolvedToken {
-        kind,
-        style: Default::default(),
-    };
     let mut first = vec![token(ResolvedTokenKind::StateIcon)];
     first.extend(name.map(|name| token(ResolvedTokenKind::Workspace(name))));
     first.extend(
@@ -394,16 +408,11 @@ pub(super) fn labelled_agent_row(
             ..Default::default()
         },
     }));
-    row.rows = if one_line {
-        first.extend(second);
+    second.extend(tab.map(|tab| token(ResolvedTokenKind::Tab(tab))));
+    row.rows = if second.is_empty() {
         vec![first]
     } else {
-        second.extend(tab.map(|tab| token(ResolvedTokenKind::Tab(tab))));
-        if second.is_empty() {
-            vec![first]
-        } else {
-            vec![first, second]
-        }
+        vec![first, second]
     };
     Some(row)
 }

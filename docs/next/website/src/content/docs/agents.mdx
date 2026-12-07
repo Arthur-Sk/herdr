@@ -148,9 +148,18 @@ With `ui.agent_panel_sort = "directions"` the panel groups agents by `--group` a
 
 Above the spaces and the agents list, in every view of the list, the sidebar keeps a section that never scrolls. Its parts stand under one another, each closed by a rule, and a part with nothing to show leaves no line:
 
-- **Logins.** A line for each Claude login with a live agent: its 5-hour usage with the local reset time and its weekly usage with the reset day (`claude-cc-2  5h 35% ↻19:30 · нед 69% ↻пт`), `–` where a value is unknown. A value turns to the warning colour from 80% and to danger from 95%; a narrow sidebar shortens login names and drops reset times first.
+- **Logins.** A table with a line for each Claude login with a live agent, under a dim header: its 5-hour usage and local reset time, its weekly usage and reset (weekday and hour, `пт 09`, or the date past six days), `–` where a usage is unknown. A value turns to the warning colour from 80% and to danger from 95%. A login a usage limit holds shows `⏸` for its 5-hour usage and when the limit lifts as its reset; when that time is unknown, the 5-hour usage stays and `⏸` takes the reset's place. A narrow sidebar shortens login names first, then drops the weekly and the 5-hour reset columns; short of lines, the header goes first.
+
+  ```text
+               5ч  сброс   нед  сброс
+  claude       9%  23:40   65%  пт 09
+  claude-cc     –          99%  чт 21
+  claude-cc-2   ⏸  19:30   80%  пт 14
+  ```
 - **The head.** The first agent whose labels carry `--pin` (`herdr agent label … --pin`), its name bold in the accent colour.
 - **Pinned agents.** The agents you pinned, one line each, in the order you pinned them.
+
+An agent here shows its state icon, its name and its login, with its context size or when its limit lifts (`⏸ 19:30`, `⏸` alone when unknown) on the right. Short of room, the login shortens and goes before the name does.
 
 Agents in this section leave the list below, so none shows twice; a click focuses an agent as in the list, agent numbers and next/previous agent count them first, and the section takes at most the upper half of the sidebar, counting pinned agents past that on a last line (`+2 pinned`).
 
