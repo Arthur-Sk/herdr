@@ -220,7 +220,10 @@ fn agent_panel_sort_from_config(
     sort: crate::config::AgentPanelSortConfig,
 ) -> state::AgentPanelSort {
     match sort {
-        crate::config::AgentPanelSortConfig::Spaces => state::AgentPanelSort::Spaces,
+        // The views by labels are the client's; the server lists by space.
+        crate::config::AgentPanelSortConfig::Spaces
+        | crate::config::AgentPanelSortConfig::Directions
+        | crate::config::AgentPanelSortConfig::Layers => state::AgentPanelSort::Spaces,
         crate::config::AgentPanelSortConfig::Priority => state::AgentPanelSort::Priority,
     }
 }
@@ -432,6 +435,10 @@ impl App {
         let session_writer = Arc::new(std::sync::Mutex::new(crate::persist::SessionWriter::new(
             policy.restore_session && snapshot.is_none(),
         )));
+        let agent_labels = snapshot
+            .as_ref()
+            .map(|snap| crate::agent_labels::AgentLabelStore::from_saved(snap.agent_labels.clone()))
+            .unwrap_or_default();
         let (workspaces, active, selected) = if let Some(snap) = snapshot {
             let history = config
                 .experimental
@@ -540,6 +547,7 @@ impl App {
             prefix_keys,
             headless_size: config.headless_size(),
             agent_panel_sort,
+            agent_labels,
             agent_view_override: None,
             sidebar_agents: config.ui.sidebar.agents.clone(),
             sidebar_spaces: config.ui.sidebar.spaces.clone(),
@@ -748,6 +756,8 @@ impl App {
         app.state.pane_id_aliases = pane_id_aliases;
         app.state.workspaces = workspaces;
         app.state.terminals = terminals;
+        app.state.agent_labels =
+            crate::agent_labels::AgentLabelStore::from_saved(snapshot.agent_labels.clone());
         app.terminal_runtimes = runtimes.into();
         app.state.active = snapshot
             .active

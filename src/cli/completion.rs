@@ -167,11 +167,18 @@ mod tests {
             .and_then(|pane| pane.find_subcommand("open"))
             .expect("plugin pane open");
         let worktree = family("worktree");
+        let workspace_close = family("workspace")
+            .find_subcommand("close")
+            .expect("workspace close");
         for shell in super::SUPPORTED_SHELLS {
             let shell = super::parse_shell(shell).expect("supported shell");
             let full = script(shell, &root);
             assert!(!full.contains("live-handoff"), "{shell}: hidden command");
-            assert!(!advertises(&full, "group"), "{shell}: hidden group");
+            // `agent label --group` is public; the hidden one is `workspace close --group`.
+            assert!(
+                !advertises(&script(shell, workspace_close), "group"),
+                "{shell}: hidden group"
+            );
             assert!(advertises(&full, "version"), "{shell}: public root flag");
             let worktree = script(shell, worktree);
             assert!(

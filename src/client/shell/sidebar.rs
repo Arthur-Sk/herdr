@@ -129,11 +129,9 @@ pub(crate) fn render_collapsed_sidebar(
         detail_area.height.saturating_sub(1),
     );
     let agent_order = match folders.filter(|_| snapshot.agent_view_label.is_none()) {
-        Some(folders) => super::super::folders::agent_panel_order(
-            snapshot,
-            folders,
-            config.agent_panel_sort == crate::config::AgentPanelSortConfig::Priority,
-        ),
+        Some(folders) => {
+            super::super::folders::agent_panel_order(snapshot, folders, config.agent_panel_sort)
+        }
         None => super::ordered_agent_pane_ids(snapshot, config.agent_panel_sort),
     };
     for (index, pane_id) in agent_order
@@ -220,6 +218,54 @@ pub(crate) fn render_collapsed_sidebar(
     );
 }
 
+/// Whether the agents panel stands above the spaces, which fold to their
+/// header: in the views by labels. The one switch for that order.
+pub(in crate::client::shell) fn agents_above_spaces(config: &ClientShellConfig) -> bool {
+    super::super::agent_directions::groups_by_labels(config.agent_panel_sort)
+}
+
+/// The spaces' share of the sidebar below the agents until the divider is
+/// dragged.
+const SPACES_BELOW_SHARE: f32 = 0.3;
+
+/// The rows folded spaces keep: the rule above them, their header, and the
+/// line with "new" and "menu".
+const FOLDED_SPACES_ROWS: u16 = 3;
+
+/// The agents panel on top and the spaces below it: (agents, spaces). The
+/// spaces' first row is the rule between them, which drags.
+pub(in crate::client::shell) fn agents_above_sections(
+    area: Rect,
+    spaces_share: Option<f32>,
+    spaces_collapsed: bool,
+) -> (Rect, Rect) {
+    let content = Rect::new(area.x, area.y, area.width.saturating_sub(1), area.height);
+    if content.is_empty() {
+        return (Rect::default(), Rect::default());
+    }
+    let folded = FOLDED_SPACES_ROWS.min(content.height);
+    let wanted = if spaces_collapsed {
+        folded
+    } else {
+        let share = spaces_share
+            .filter(|share| share.is_finite())
+            .unwrap_or(SPACES_BELOW_SHARE)
+            .clamp(0.1, 0.9);
+        ((content.height as f32) * share).round() as u16
+    };
+    let spaces_height = wanted.clamp(folded, content.height.saturating_sub(4).max(folded));
+    let agents_height = content.height - spaces_height;
+    (
+        Rect::new(content.x, content.y, content.width, agents_height),
+        Rect::new(
+            content.x,
+            content.y + agents_height,
+            content.width,
+            spaces_height,
+        ),
+    )
+}
+
 pub(crate) fn render_sidebar(
     buffer: &mut Buffer,
     area: Rect,
@@ -235,11 +281,47 @@ pub(crate) fn render_sidebar(
     } else {
         Rect::new(area.right().saturating_sub(1), area.y, 1, area.height)
     };
-    let (workspace_area, detail_area) =
-        crate::ui::expanded_sidebar_sections(area, state.sidebar_section_split);
-    hits.sidebar_section_divider =
-        crate::ui::sidebar_section_divider_rect(area, state.sidebar_section_split);
-    render_spaces_header(buffer, workspace_area, config, &state.folder_view, hits);
+    let agents_above = agents_above_spaces(config);
+    let (workspace_area, detail_area) = if agents_above {
+        let (agents, spaces) = agents_above_sections(
+            area,
+            state
+                .sidebar_section_split_manual
+                .then_some(state.sidebar_section_split),
+            state.spaces_collapsed,
+        );
+        hits.sidebar_section_divider =
+            Rect::new(spaces.x, spaces.y, spaces.width, spaces.height.min(1));
+        put_text(
+            buffer,
+            spaces.x,
+            spaces.y,
+            spaces.width,
+            &"─".repeat(spaces.width as usize),
+            Style::default().fg(palette.surface_dim),
+        );
+        (
+            Rect::new(
+                spaces.x,
+                spaces.y.saturating_add(1).min(spaces.bottom()),
+                spaces.width,
+                spaces.height.saturating_sub(1),
+            ),
+            agents,
+        )
+    } else {
+        hits.sidebar_section_divider =
+            crate::ui::sidebar_section_divider_rect(area, state.sidebar_section_split);
+        crate::ui::expanded_sidebar_sections(area, state.sidebar_section_split)
+    };
+    render_spaces_header(
+        buffer,
+        workspace_area,
+        config,
+        &state.folder_view,
+        agents_above.then_some(state.spaces_collapsed),
+        hits,
+    );
 
     let rows: Vec<super::super::folders::SpacesRow> = match state.folder_view.folders {
         Some(folders) => super::super::folders::spaces_rows(
@@ -347,7 +429,7 @@ pub(crate) fn render_sidebar(
     }
     for (row_position, row) in rows.iter().enumerate().skip(*state.workspace_scroll) {
         let row_height = row_heights[row_position].min(body.height);
-        if y.saturating_add(row_height) > body.bottom() {
+        if row_height == 0 || y.saturating_add(row_height) > body.bottom() {
             break;
         }
         let rect = Rect::new(body.x, y, content_width, row_height);
@@ -451,6 +533,13 @@ pub(crate) fn render_sidebar(
     }
 
     let footer_y = workspace_area.bottom().saturating_sub(1);
+    // Below the agents, the footer shares the sidebar's last line with "«".
+    let workspace_area = Rect {
+        width: workspace_area
+            .width
+            .saturating_sub(if agents_above { 2 } else { 0 }),
+        ..workspace_area
+    };
     if config.mouse_capture {
         hits.new_workspace = Rect::new(
             workspace_area.x,
@@ -513,6 +602,7 @@ pub(crate) fn render_sidebar(
         state.agent_scroll,
         &state.folder_view,
         hits,
+        !agents_above,
     );
 
     hits.sidebar_toggle = Rect::new(
@@ -532,12 +622,14 @@ pub(crate) fn render_sidebar(
 }
 
 /// The spaces header: the title, the filter in effect, and the filter button
-/// in sidebars with folders.
+/// in sidebars with folders. `collapsed` is set where the spaces fold: the
+/// title then shows ▾ or ▸ and a click on it folds them.
 fn render_spaces_header(
     buffer: &mut Buffer,
     workspace_area: Rect,
     config: &ClientShellConfig,
     view: &super::SidebarFolderView<'_>,
+    collapsed: Option<bool>,
     hits: &mut ShellHitMap,
 ) {
     let palette = &config.palette;
@@ -550,12 +642,25 @@ fn render_spaces_header(
     if view.drop_top_level {
         buffer.set_style(header, Style::default().bg(palette.surface1));
     }
+    let title = match collapsed {
+        Some(true) => " ▸ spaces",
+        Some(false) => " ▾ spaces",
+        None => " spaces",
+    };
+    if collapsed.is_some() && config.mouse_capture {
+        hits.spaces_fold_toggle = Rect::new(
+            header.x,
+            header.y,
+            display_width(title).min(header.width),
+            header.height,
+        );
+    }
     put_text(
         buffer,
         header.x,
         header.y,
         header.width,
-        " spaces",
+        title,
         Style::default()
             .fg(if view.drop_top_level {
                 palette.accent
@@ -576,7 +681,7 @@ fn render_spaces_header(
         header.height,
     );
     if view.filter.is_active() {
-        let start = header.x.saturating_add(8);
+        let start = header.x.saturating_add(display_width(title) + 1);
         let text = format!("⌕ {}", view.filter_text.trim());
         put_text(
             buffer,

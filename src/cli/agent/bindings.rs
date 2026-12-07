@@ -1,12 +1,14 @@
 use clap::{ArgGroup, ArgMatches, Command};
 
 use crate::api::schema::agents::{
-    AgentPromptProjection, AgentPromptWaitProjection, AgentReadProjection, AgentRenameProjection,
-    AgentSendKeysProjection, AgentStartProjection, AgentWaitProjection,
+    AgentLabelsSetProjection, AgentPromptProjection, AgentPromptWaitProjection,
+    AgentReadProjection, AgentRenameProjection, AgentSendKeysProjection, AgentStartProjection,
+    AgentWaitProjection,
 };
 use crate::api::schema::{
-    AgentPromptParams, AgentReadParams, AgentRenameParams, AgentSendKeysParams, AgentStartParams,
-    AgentStatus, AgentTarget, AgentWaitParams, ReadFormat, ReadSource, READ_FORMATS, READ_SOURCES,
+    AgentLabelsSetParams, AgentPromptParams, AgentReadParams, AgentRenameParams,
+    AgentSendKeysParams, AgentStartParams, AgentStatus, AgentTarget, AgentWaitParams, ReadFormat,
+    ReadSource, READ_FORMATS, READ_SOURCES,
 };
 pub(crate) use crate::cli::projection::optional_text;
 use crate::cli::projection::{
@@ -24,6 +26,36 @@ const EXPLAIN_FORMATS: &[Choice<bool>] = &[Choice::new("text", false), Choice::n
 
 pub(crate) fn target() -> Input<String> {
     text_position("target", "TARGET", 0)
+}
+
+/// An agent target that `--session` may stand in for.
+pub(crate) fn optional_target() -> Input<Option<String>> {
+    Input::positional("target", 0, |slot, value| {
+        *slot = Some(value.to_owned());
+        Ok(())
+    })
+    .value_name("TARGET")
+    .configure(|arg| arg.required(false).conflicts_with("agent-session"))
+}
+
+pub(crate) fn label_text(
+    name: &'static str,
+    value_name: &'static str,
+    help: &'static str,
+) -> Input<Option<String>> {
+    optional_text(name, value_name)
+        .help(help)
+        .configure(move |arg| {
+            if name == "agent-session" {
+                arg
+            } else {
+                arg.conflicts_with("clear")
+            }
+        })
+}
+
+pub(crate) fn label_flag(name: &'static str, help: &'static str) -> Input<bool> {
+    crate::cli::projection::boolean(name, true).help(help)
 }
 
 pub(crate) fn text_position(
@@ -231,6 +263,8 @@ pub(crate) enum Operation {
     Read(AgentReadParams),
     SendKeys(AgentSendKeysParams),
     Rename(AgentRenameParams),
+    Label(AgentLabelsSetParams),
+    Labels,
     Wait(AgentWaitParams),
     Prompt(AgentPromptParams),
     Start(AgentStartParams),
@@ -256,6 +290,11 @@ pub(crate) fn command() -> Command {
         .subcommand(leaf("rename", AgentRenameProjection::arguments(), "Rename an agent")
             .override_usage("herdr agent rename <TARGET> <NAME>|--clear")
             .group(ArgGroup::new("rename").args(["name", "clear"]).required(true)))
+        .subcommand(leaf("label", AgentLabelsSetProjection::arguments(), "Set the display labels of an agent session, or clear them")
+            .override_usage("herdr agent label <TARGET>|--agent-session <ID> [--name TEXT] [--group PATH] [--layer LAYER] [--role ROLE] [--lead] [--pin]\n       herdr agent label <TARGET>|--agent-session <ID> --clear")
+            .group(ArgGroup::new("label_session").args(["target", "agent-session"]).required(true))
+            .after_help("The labels belong to the agent's session, not its pane: they survive a server restart and follow the session into another pane. Each call replaces every label the session had."))
+        .subcommand(leaf("labels", Vec::new(), "List the display labels of every agent session that has some"))
         .subcommand(leaf("wait", AgentWaitProjection::arguments(), "Wait until an agent reaches one of the requested states")
             .override_usage("herdr agent wait <TARGET> [OPTIONS]")
             .after_help("Without --until, matches idle, done, or blocked. Use --until unknown explicitly when needed. Without --timeout, waits indefinitely."))
@@ -287,6 +326,8 @@ pub(crate) fn from_matches(matches: &ArgMatches) -> Result<Operation, ParseError
         }
         "send-keys" => Operation::SendKeys(AgentSendKeysProjection::from_matches(matches)?),
         "rename" => Operation::Rename(AgentRenameProjection::from_matches(matches)?),
+        "label" => Operation::Label(AgentLabelsSetProjection::from_matches(matches)?),
+        "labels" => Operation::Labels,
         "wait" => Operation::Wait(AgentWaitProjection::from_matches(matches)?),
         "prompt" => {
             let mut params = AgentPromptProjection::from_matches(matches)?;

@@ -99,6 +99,10 @@ pub enum AgentPanelSortConfig {
     #[serde(alias = "workspaces")]
     Spaces,
     Priority,
+    /// Groups by the `group` label agents carry, as a tree.
+    Directions,
+    /// Groups by the `layer` label agents carry.
+    Layers,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -998,7 +1002,8 @@ pub struct UiConfig {
     /// Format for the outer terminal window title. Empty leaves the title alone.
     /// Default: "{hostname}: {workspace}".
     pub window_title: String,
-    /// Agent sidebar ordering. Saved values are "spaces" or "priority". Default: "spaces".
+    /// Agent sidebar ordering. Saved values are "spaces", "priority", "directions" or
+    /// "layers". Default: "spaces".
     pub agent_panel_sort: AgentPanelSortConfig,
     /// Retired setting that Herdr wrote before the workspace filter was removed.
     #[serde(rename = "agent_panel_scope")]
@@ -1481,6 +1486,15 @@ agent_panel_scope = "current"
 "#;
         let config: Config = toml::from_str(toml).unwrap();
         assert_eq!(config.ui.agent_panel_sort, AgentPanelSortConfig::Spaces);
+
+        for (value, sort) in [
+            ("directions", AgentPanelSortConfig::Directions),
+            ("layers", AgentPanelSortConfig::Layers),
+        ] {
+            let config: Config =
+                toml::from_str(&format!("[ui]\nagent_panel_sort = \"{value}\"\n")).unwrap();
+            assert_eq!(config.ui.agent_panel_sort, sort);
+        }
     }
 
     #[test]

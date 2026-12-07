@@ -31,9 +31,11 @@ pub(crate) const LIMIT_TOKEN: &str = "herdr.limit";
 pub(crate) const CONTINUE_TOKEN: &str = "herdr.limit.continue";
 /// JSON argv that resumes the agent's session under its login.
 pub(crate) const RESUME_TOKEN: &str = "herdr.resume";
+/// When the agent ended the turn its last message closes, in Unix seconds.
+pub(crate) const STOPPED_AT_TOKEN: &str = "herdr.stopped_at";
 
 /// Every token above, which only the server may set.
-pub(crate) const ALL_TOKENS: [&str; 9] = [
+pub(crate) const ALL_TOKENS: [&str; 10] = [
     QUESTION_TOKEN,
     EXCERPT_TOKEN,
     CONTEXT_TOKEN,
@@ -43,6 +45,7 @@ pub(crate) const ALL_TOKENS: [&str; 9] = [
     LIMIT_TOKEN,
     CONTINUE_TOKEN,
     RESUME_TOKEN,
+    STOPPED_AT_TOKEN,
 ];
 
 /// How much of a transcript's end is read; a longer read follows when the last
@@ -70,6 +73,8 @@ pub(crate) struct LastMessage {
     pub(crate) uuid: String,
     pub(crate) excerpt: String,
     pub(crate) asks: bool,
+    /// When the message was written, in Unix seconds.
+    pub(crate) at: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -212,6 +217,10 @@ pub(crate) fn parse_transcript_tail(
                                 .to_owned(),
                             excerpt: excerpt(&text),
                             asks: asks_person(&text),
+                            at: entry
+                                .get("timestamp")
+                                .and_then(serde_json::Value::as_str)
+                                .and_then(parse_iso_timestamp),
                         });
                     }
                 }

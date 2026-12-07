@@ -12,6 +12,7 @@ const NESTED_HERDR_MESSAGES: [&str; 6] = [
 ];
 
 mod agent_insight;
+mod agent_labels;
 mod agent_resume;
 mod agent_view_eval;
 mod api;
@@ -335,8 +336,9 @@ const DEFAULT_CONFIG: &str = r##"# herdr configuration
 # Set to "" to leave the outer terminal title alone.
 # window_title = "{hostname}: {workspace}"
 
-# Agent panel ordering: "spaces" (grouped by space) or "priority" (attention queue).
-# "workspaces" is accepted as an alias for "spaces".
+# Agent panel ordering: "spaces" (grouped by space), "priority" (attention queue),
+# "directions" (by the group label agents carry, set with `herdr agent label`) or
+# "layers" (by their layer label). "workspaces" is accepted as an alias for "spaces".
 # agent_panel_sort = "spaces"
 
 # Agent status indicators: "dots" preserves the compact color marks; "symbols" uses

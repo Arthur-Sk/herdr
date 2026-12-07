@@ -53,8 +53,18 @@ pub(super) struct ClientChromePreferences {
     pub(super) sidebar_section_split: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) sidebar_collapsed: Option<bool>,
+    /// The agents view as builds before the views by labels know it: one of
+    /// those views is saved here as "priority" (see `agent_panel_view`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) agent_panel_sort: Option<crate::config::AgentPanelSortConfig>,
+    /// A view by labels, saved beside `agent_panel_sort`: an older build
+    /// fails on a value it does not know and would drop the whole layout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) agent_panel_view: Option<crate::config::AgentPanelSortConfig>,
+    /// The spaces section folded to its header, where the agents panel
+    /// stands above it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) spaces_collapsed: Option<bool>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) collapsed_groups: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -67,6 +77,35 @@ pub(super) struct ClientChromePreferences {
     /// Keys a newer build wrote, kept as they are when this build saves.
     #[serde(flatten)]
     pub(super) unknown: Map<String, Value>,
+}
+
+impl ClientChromePreferences {
+    /// The saved agents view. A view by labels counts while `agent_panel_sort`
+    /// still holds what it was saved with; an older build changed it otherwise.
+    pub(super) fn agent_view(&self) -> Option<crate::config::AgentPanelSortConfig> {
+        match self.agent_panel_view {
+            Some(view) if self.agent_panel_sort == Some(saved_sort(view)) => Some(view),
+            _ => self.agent_panel_sort,
+        }
+    }
+
+    pub(super) fn set_agent_view(&mut self, view: Option<crate::config::AgentPanelSortConfig>) {
+        self.agent_panel_sort = view.map(saved_sort);
+        self.agent_panel_view =
+            view.filter(|view| super::agent_directions::groups_by_labels(*view));
+    }
+}
+
+/// What `agent_panel_sort` keeps for a view.
+fn saved_sort(view: crate::config::AgentPanelSortConfig) -> crate::config::AgentPanelSortConfig {
+    use crate::config::AgentPanelSortConfig;
+
+    match view {
+        AgentPanelSortConfig::Spaces => AgentPanelSortConfig::Spaces,
+        AgentPanelSortConfig::Priority
+        | AgentPanelSortConfig::Directions
+        | AgentPanelSortConfig::Layers => AgentPanelSortConfig::Priority,
+    }
 }
 
 pub(super) fn path_for_local_endpoint(socket_path: &Path) -> PathBuf {
@@ -164,6 +203,16 @@ pub(super) fn merge(
             &base.agent_panel_sort,
             ours.agent_panel_sort,
             theirs.agent_panel_sort,
+        ),
+        agent_panel_view: pick(
+            &base.agent_panel_view,
+            ours.agent_panel_view,
+            theirs.agent_panel_view,
+        ),
+        spaces_collapsed: pick(
+            &base.spaces_collapsed,
+            ours.spaces_collapsed,
+            theirs.spaces_collapsed,
         ),
         collapsed_groups: super::folders::merge_set(
             &base.collapsed_groups.iter().cloned().collect(),

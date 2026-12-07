@@ -86,6 +86,9 @@ pub(super) fn ordered_agent_pane_ids(
             .cloned()
             .collect();
     }
+    if super::agent_directions::groups_by_labels(sort) {
+        return super::agent_directions::label_group_order(snapshot, sort);
+    }
     let mut agents = snapshot.agents.iter().collect::<Vec<_>>();
     if sort == crate::config::AgentPanelSortConfig::Priority {
         agents.sort_by_key(|agent| {
@@ -105,6 +108,8 @@ pub(super) fn ordered_agent_pane_ids(
 /// head of a priority group.
 enum AgentPanelRow {
     Folder(super::folders::FolderRow),
+    /// The head of a group in the views by labels.
+    Direction(super::agent_directions::DirectionRow),
     Agent(AgentRow, u16),
     Closed(String, super::folders::ClosedAgent),
     Group {
@@ -158,23 +163,36 @@ pub(super) fn render_agent_panel(
     agent_scroll: &mut usize,
     view: &super::render::SidebarFolderView<'_>,
     hits: &mut ShellHitMap,
+    top_rule: bool,
 ) {
     // A server-side agent view keeps its own order and stays flat.
     let folders = view.folders.filter(|_| snapshot.agent_view_label.is_none());
-    let by_priority = config.agent_panel_sort == crate::config::AgentPanelSortConfig::Priority;
-    let view_label = folders.map(|_| if by_priority { "priority" } else { "folders" });
-    if !render_agent_panel_header(
+    let sort = config.agent_panel_sort;
+    let by_labels = folders.is_some() && super::agent_directions::groups_by_labels(sort);
+    let view_label = folders.map(|_| agent_view_label(sort));
+    if area.height == 0 {
+        return;
+    }
+    let title_y = if top_rule {
+        render_agent_panel_rule(buffer, area, config);
+        if area.height < 2 {
+            return;
+        }
+        area.y + 1
+    } else {
+        area.y
+    };
+    let title = Rect::new(area.x, title_y, area.width, 1);
+    render_agent_panel_title(
         buffer,
-        area,
+        title,
         snapshot.agent_view_label.as_deref(),
         view_label,
         config,
         hits,
-    ) {
-        return;
-    }
+    );
     if folders.is_some() {
-        hits.agents_header = Rect::new(area.x, area.y + 1, area.width, 1);
+        hits.agents_header = title;
         if view.drop_top_level {
             buffer.set_style(
                 hits.agents_header,
@@ -184,38 +202,66 @@ pub(super) fn render_agent_panel(
             );
         }
     }
+    // The title and the line under it, which the views by labels give to
+    // the logins' limits.
+    let mut body_y = title_y.saturating_add(2).min(area.bottom());
+    if by_labels {
+        let label_width = view_label.map_or(0, |label| display_width(label) as u16);
+        let summary = Rect {
+            width: title.width.saturating_sub(label_width + 1),
+            ..title
+        };
+        render_waiting_summary(buffer, summary, snapshot, config);
+        if title_y + 1 < area.bottom() {
+            render_login_limits(
+                buffer,
+                Rect::new(area.x, title_y + 1, area.width, 1),
+                snapshot,
+                config,
+            );
+        }
+        body_y += super::agent_pins::render_pinned(
+            buffer,
+            Rect::new(area.x, body_y, area.width, area.bottom() - body_y),
+            snapshot,
+            config,
+            hits,
+        );
+    }
+    let body = Rect::new(area.x, body_y, area.width, area.bottom() - body_y);
 
     let rows = match folders {
-        Some(folders) => {
-            super::folders::agent_panel_rows(snapshot, folders, by_priority, &view.filter)
-                .into_iter()
-                .filter_map(|row| match row {
-                    super::folders::AgentListRow::Folder(folder) => {
-                        Some(AgentPanelRow::Folder(folder))
-                    }
-                    super::folders::AgentListRow::Agent { pane_id, depth } => {
-                        agent_row(snapshot, &pane_id, config, None)
-                            .map(|row| AgentPanelRow::Agent(row, depth))
-                    }
-                    super::folders::AgentListRow::Closed { key } => folders
-                        .closed
-                        .get(&key)
-                        .cloned()
-                        .map(|closed| AgentPanelRow::Closed(key, closed)),
-                    super::folders::AgentListRow::Group {
-                        head,
-                        count,
-                        status,
-                        collapsed,
-                    } => Some(AgentPanelRow::Group {
-                        head,
-                        count,
-                        status,
-                        collapsed,
-                    }),
-                })
-                .collect::<Vec<_>>()
-        }
+        Some(folders) => super::folders::agent_panel_rows(snapshot, folders, sort, &view.filter)
+            .into_iter()
+            .filter_map(|row| match row {
+                super::folders::AgentListRow::Folder(folder) => Some(AgentPanelRow::Folder(folder)),
+                super::folders::AgentListRow::Direction(head) => {
+                    Some(AgentPanelRow::Direction(head))
+                }
+                super::folders::AgentListRow::Agent { pane_id, depth } => if by_labels {
+                    super::agent_directions::labelled_agent_row(snapshot, &pane_id, config, false)
+                } else {
+                    agent_row(snapshot, &pane_id, config, None)
+                }
+                .map(|row| AgentPanelRow::Agent(row, depth)),
+                super::folders::AgentListRow::Closed { key } => folders
+                    .closed
+                    .get(&key)
+                    .cloned()
+                    .map(|closed| AgentPanelRow::Closed(key, closed)),
+                super::folders::AgentListRow::Group {
+                    head,
+                    count,
+                    status,
+                    collapsed,
+                } => Some(AgentPanelRow::Group {
+                    head,
+                    count,
+                    status,
+                    collapsed,
+                }),
+            })
+            .collect::<Vec<_>>(),
         None => agent_rows(snapshot, config, None)
             .into_iter()
             .map(|row| AgentPanelRow::Agent(row, 0))
@@ -241,18 +287,25 @@ pub(super) fn render_agent_panel(
         AgentPanelRow::Folder(folder) => Some(folder),
         _ => None,
     }));
+    let direction_columns = DirectionCountColumns::of(rows.iter().filter_map(|row| match row {
+        AgentPanelRow::Direction(head) => Some(head),
+        _ => None,
+    }));
     let empty_message = (snapshot.agent_view_label.is_some() || view.filter.is_active())
         .then_some(" no matching agents");
-    render_agent_list(
+    render_agent_list_in(
         buffer,
-        area,
+        body,
         &rows,
         empty_message,
         config,
         agent_scroll,
         hits,
         |row| match row {
-            AgentPanelRow::Folder(_) | AgentPanelRow::Group { .. } | AgentPanelRow::Closed(..) => 1,
+            AgentPanelRow::Folder(_)
+            | AgentPanelRow::Direction(_)
+            | AgentPanelRow::Group { .. }
+            | AgentPanelRow::Closed(..) => 1,
             AgentPanelRow::Agent(row, _) => row.rows.len(),
         },
         |buffer, rect, row, hits| match row {
@@ -263,6 +316,10 @@ pub(super) fn render_agent_panel(
                     section: super::folders::FolderSection::Agents,
                     path: folder.path.clone(),
                 });
+            }
+            AgentPanelRow::Direction(head) => {
+                render_direction_row(buffer, rect, head, direction_columns, config);
+                hits.direction_groups.push((rect, head.key.clone()));
             }
             AgentPanelRow::Agent(row, depth) => {
                 hits.agents.push((rect, row.pane_id.clone()));
@@ -284,6 +341,277 @@ pub(super) fn render_agent_panel(
             }
         },
     );
+}
+
+/// What the agents header calls a view of the list with folders.
+fn agent_view_label(sort: crate::config::AgentPanelSortConfig) -> &'static str {
+    match sort {
+        crate::config::AgentPanelSortConfig::Spaces => "folders",
+        crate::config::AgentPanelSortConfig::Priority => "priority",
+        crate::config::AgentPanelSortConfig::Directions => "directions",
+        crate::config::AgentPanelSortConfig::Layers => "layers",
+    }
+}
+
+/// After the agents title, within `line`: how many agents wait for the person
+/// ("3 wait", coloured by the most urgent) and, where there is room, how many
+/// work ("4●").
+fn render_waiting_summary(
+    buffer: &mut Buffer,
+    line: Rect,
+    snapshot: &ClientShellSnapshot,
+    config: &ClientShellConfig,
+) {
+    use super::agent_directions::Standing;
+
+    let palette = &config.palette;
+    let mut needs_you = 0;
+    let mut working = 0;
+    let mut most_urgent: Option<crate::api::schema::AgentStatus> = None;
+    for agent in &snapshot.agents {
+        match Standing::of(agent) {
+            Standing::NeedsYou => {
+                needs_you += 1;
+                let status = if super::agent_insight_view::Attention::of(agent)
+                    == super::agent_insight_view::Attention::Question
+                {
+                    crate::api::schema::AgentStatus::Blocked
+                } else {
+                    agent.agent_status
+                };
+                if most_urgent.is_none_or(|known| {
+                    super::folders::attention_rank(status) < super::folders::attention_rank(known)
+                }) {
+                    most_urgent = Some(status);
+                }
+            }
+            Standing::Working => working += 1,
+            Standing::Idle | Standing::Other => {}
+        }
+    }
+    let mut x = line.x + 8;
+    for (count, status) in [
+        (
+            needs_you,
+            most_urgent.unwrap_or(crate::api::schema::AgentStatus::Done),
+        ),
+        (working, crate::api::schema::AgentStatus::Working),
+    ] {
+        if count == 0 {
+            continue;
+        }
+        let text = if status == crate::api::schema::AgentStatus::Working {
+            format!("{count}{}", status_icon(status, config.status_indicators))
+        } else {
+            format!("{count} wait")
+        };
+        let width = display_width(&text) as u16;
+        if x + width > line.right() {
+            return;
+        }
+        put_text(
+            buffer,
+            x,
+            line.y,
+            width,
+            &text,
+            Style::default()
+                .fg(status_color(status, palette))
+                .add_modifier(Modifier::BOLD),
+        );
+        x += width + 1;
+    }
+}
+
+/// The limits of the logins agents run under: "cc 45% · cc-2 92% · per ⏸ 18:30".
+fn render_login_limits(
+    buffer: &mut Buffer,
+    line: Rect,
+    snapshot: &ClientShellSnapshot,
+    config: &ClientShellConfig,
+) {
+    use super::agent_insight_view as view;
+
+    let palette = &config.palette;
+    let now = crate::pane_todo::unix_now();
+    let mut x = line.x + 1;
+    let mut first = true;
+    for status in view::login_statuses(&snapshot.agents) {
+        let limited = status
+            .limited_until
+            .filter(|until| *until == 0 || *until > now);
+        if status.agents == 0 && limited.is_none() && !status.login_expired {
+            continue;
+        }
+        let (usage, color) = if status.login_expired {
+            ("login".to_owned(), palette.red)
+        } else if let Some(until) = limited {
+            (
+                format!(
+                    "{} {}",
+                    LIMIT_ICON,
+                    view::limit_label(crate::agent_insight::LimitHit::Usage {
+                        resets_at: (until > 0).then_some(until),
+                    })
+                ),
+                palette.peach,
+            )
+        } else if let Some(percent) = status.five_hour_percent {
+            let color = match percent {
+                90.. => palette.red,
+                70..90 => palette.peach,
+                _ => palette.overlay0,
+            };
+            let mut usage = format!("{percent}%");
+            if let Some(week) = status.week_percent.filter(|week| *week >= 80) {
+                usage.push_str(&format!(" wk{week}%"));
+            }
+            (usage, color)
+        } else {
+            ("–".to_owned(), palette.overlay0)
+        };
+        let login = view::short_login(&status.login);
+        let separator = if first { "" } else { " · " };
+        let width = display_width(separator) + display_width(login) + 1 + display_width(&usage);
+        if x as usize + width > line.right() as usize {
+            break;
+        }
+        let dim = Style::default().fg(palette.overlay0);
+        for (text, style) in [
+            (separator.to_owned(), dim),
+            (format!("{login} "), dim),
+            (usage, Style::default().fg(color)),
+        ] {
+            let text_width = display_width(&text) as u16;
+            put_text(buffer, x, line.y, text_width, &text, style);
+            x += text_width;
+        }
+        first = false;
+    }
+}
+
+/// The widths of the counts on group heads in the views by labels, so they
+/// stand in columns: needing the person, working, idle.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct DirectionCountColumns([u16; 3]);
+
+impl DirectionCountColumns {
+    fn of<'a>(heads: impl IntoIterator<Item = &'a super::agent_directions::DirectionRow>) -> Self {
+        let digits = |count: usize| {
+            if count == 0 {
+                0
+            } else {
+                count.to_string().len() as u16
+            }
+        };
+        heads
+            .into_iter()
+            .fold(Self::default(), |Self(widths), head| {
+                Self([
+                    widths[0].max(digits(head.needs_you)),
+                    widths[1].max(digits(head.working)),
+                    widths[2].max(digits(head.idle)),
+                ])
+            })
+    }
+
+    fn width(self) -> u16 {
+        self.0
+            .iter()
+            .map(|digits| if *digits == 0 { 0 } else { digits + 2 })
+            .sum()
+    }
+}
+
+/// A group head in the views by labels: ▾/▸, the group's name, and on the
+/// right how many agents inside need the person, work and idle.
+fn render_direction_row(
+    buffer: &mut Buffer,
+    rect: Rect,
+    head: &super::agent_directions::DirectionRow,
+    columns: DirectionCountColumns,
+    config: &ClientShellConfig,
+) {
+    use crate::api::schema::AgentStatus;
+
+    let palette = &config.palette;
+    if rect.is_empty() {
+        return;
+    }
+    let indent = head
+        .depth
+        .saturating_mul(2)
+        .saturating_add(1)
+        .min(rect.width.saturating_sub(4));
+    let unlabeled = head.label == super::agent_directions::UNLABELED;
+    let name_style = Style::default()
+        .fg(if unlabeled {
+            palette.overlay0
+        } else {
+            palette.accent
+        })
+        .add_modifier(Modifier::BOLD);
+    let x = rect.x + indent;
+    put_text(
+        buffer,
+        x,
+        rect.y,
+        2,
+        if head.collapsed { "▸ " } else { "▾ " },
+        name_style,
+    );
+    let right_width = columns.width();
+    let name_width = rect
+        .right()
+        .saturating_sub(x + 2)
+        .saturating_sub(right_width + 2);
+    put_text(buffer, x + 2, rect.y, name_width, &head.label, name_style);
+    if right_width + 7 <= rect.width {
+        let mut right_x = rect.right().saturating_sub(right_width + 1);
+        for ((count, status), digits) in [
+            (head.needs_you, head.needs_status),
+            (head.working, AgentStatus::Working),
+            (head.idle, AgentStatus::Idle),
+        ]
+        .into_iter()
+        .zip(columns.0)
+        {
+            if digits == 0 {
+                continue;
+            }
+            let text = if count == 0 {
+                " ".repeat(usize::from(digits) + 2)
+            } else {
+                format!(
+                    "{count:>width$}{} ",
+                    status_icon(status, config.status_indicators),
+                    width = usize::from(digits)
+                )
+            };
+            let width = display_width(&text) as u16;
+            put_text(
+                buffer,
+                right_x,
+                rect.y,
+                width,
+                &text,
+                Style::default().fg(status_color(status, palette)),
+            );
+            right_x += width;
+        }
+    }
+    if head.collapsed && head.todo {
+        put_text(
+            buffer,
+            rect.x,
+            rect.y,
+            1,
+            "▌",
+            Style::default()
+                .fg(palette.mauve)
+                .add_modifier(Modifier::BOLD),
+        );
+    }
 }
 
 /// The head of a priority group: "● done 5", coloured by its most urgent
@@ -476,6 +804,22 @@ pub(super) fn render_agent_panel_header(
     if area.height == 0 {
         return false;
     }
+    render_agent_panel_rule(buffer, area, config);
+    if area.height < 2 {
+        return false;
+    }
+    render_agent_panel_title(
+        buffer,
+        Rect::new(area.x, area.y + 1, area.width, 1),
+        agent_view_label,
+        folder_view_label,
+        config,
+        hits,
+    );
+    true
+}
+
+fn render_agent_panel_rule(buffer: &mut Buffer, area: Rect, config: &ClientShellConfig) {
     put_text(
         buffer,
         area.x,
@@ -484,14 +828,22 @@ pub(super) fn render_agent_panel_header(
         &"─".repeat(area.width as usize),
         Style::default().fg(config.palette.surface_dim),
     );
-    if area.height < 2 {
-        return false;
-    }
+}
+
+/// " agents" and, on the right, the view that a click switches.
+fn render_agent_panel_title(
+    buffer: &mut Buffer,
+    line: Rect,
+    agent_view_label: Option<&str>,
+    folder_view_label: Option<&str>,
+    config: &ClientShellConfig,
+    hits: &mut ShellHitMap,
+) {
     put_text(
         buffer,
-        area.x,
-        area.y + 1,
-        area.width,
+        line.x,
+        line.y,
+        line.width,
         " agents",
         Style::default()
             .fg(config.palette.overlay0)
@@ -503,11 +855,13 @@ pub(super) fn render_agent_panel_header(
             .unwrap_or(match config.agent_panel_sort {
                 crate::config::AgentPanelSortConfig::Spaces => "grouped",
                 crate::config::AgentPanelSortConfig::Priority => "priority",
+                crate::config::AgentPanelSortConfig::Directions => "directions",
+                crate::config::AgentPanelSortConfig::Layers => "layers",
             });
-    let sort_width = display_width(sort_label).min(area.width as usize) as u16;
+    let sort_width = display_width(sort_label).min(line.width as usize) as u16;
     let sort_rect = Rect::new(
-        area.right().saturating_sub(sort_width),
-        area.y + 1,
+        line.right().saturating_sub(sort_width),
+        line.y,
         sort_width,
         1,
     );
@@ -530,7 +884,6 @@ pub(super) fn render_agent_panel_header(
             })
             .add_modifier(Modifier::BOLD),
     );
-    true
 }
 
 pub(super) fn render_agent_list<T>(
@@ -542,7 +895,7 @@ pub(super) fn render_agent_list<T>(
     agent_scroll: &mut usize,
     hits: &mut ShellHitMap,
     row_lines: impl Fn(&T) -> usize,
-    mut render_row: impl FnMut(&mut Buffer, Rect, &T, &mut ShellHitMap),
+    render_row: impl FnMut(&mut Buffer, Rect, &T, &mut ShellHitMap),
 ) {
     let body = Rect::new(
         area.x,
@@ -550,6 +903,33 @@ pub(super) fn render_agent_list<T>(
         area.width,
         area.height.saturating_sub(3),
     );
+    render_agent_list_in(
+        buffer,
+        body,
+        rows,
+        empty_message,
+        config,
+        agent_scroll,
+        hits,
+        row_lines,
+        render_row,
+    );
+}
+
+/// Draws the rows that fit `body` from the scroll position on, with a
+/// scrollbar when they do not all fit.
+#[allow(clippy::too_many_arguments)] // The list's parts, as `render_agent_list` takes them.
+fn render_agent_list_in<T>(
+    buffer: &mut Buffer,
+    body: Rect,
+    rows: &[T],
+    empty_message: Option<&str>,
+    config: &ClientShellConfig,
+    agent_scroll: &mut usize,
+    hits: &mut ShellHitMap,
+    row_lines: impl Fn(&T) -> usize,
+    mut render_row: impl FnMut(&mut Buffer, Rect, &T, &mut ShellHitMap),
+) {
     hits.agent_body = body;
     if body.is_empty() || rows.is_empty() {
         *agent_scroll = 0;
@@ -823,7 +1203,7 @@ fn render_closed_row(
 ) {
     let palette = &config.palette;
     let style = Style::default().fg(palette.overlay0);
-    let age = closed_age(crate::pane_todo::unix_now().saturating_sub(closed.closed_at));
+    let age = age_label(crate::pane_todo::unix_now().saturating_sub(closed.closed_at));
     let age_width = display_width(&age) as u16 + 1;
     put_text(buffer, rect.x + 1, rect.y, 2, CLOSED_ICON, style);
     let title_width = rect.width.saturating_sub(3 + age_width + 1);
@@ -848,7 +1228,7 @@ fn render_closed_row(
 }
 
 /// "5m", "3h", "2d".
-fn closed_age(seconds: u64) -> String {
+pub(super) fn age_label(seconds: u64) -> String {
     match seconds {
         0..3600 => format!("{}m", (seconds / 60).max(1)),
         3600..86_400 => format!("{}h", seconds / 3600),

@@ -406,6 +406,9 @@ impl App {
             todo: terminal.todo.map(|todo| crate::api::schema::PaneTodoInfo {
                 remind_at: todo.remind_at,
             }),
+            labels: terminal
+                .agent_session_key()
+                .and_then(|session| self.state.agent_labels.get(&session).cloned()),
             revision: pane.revision,
         })
     }

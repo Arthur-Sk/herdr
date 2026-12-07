@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use super::agent_insight_view::Attention;
 use super::*;
 use crate::api::schema::AgentStatus;
+use crate::config::AgentPanelSortConfig;
 
 /// The two sidebar lists folders appear in. Each keeps its own collapsed set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -46,7 +47,8 @@ pub(super) struct SidebarFolders {
     /// Folders whose agents raise no toasts, sounds or system notifications.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(super) muted: BTreeSet<String>,
-    /// Groups of the priority view folded to their head ("todo", "other").
+    /// Groups folded to their head: of the priority view ("todo", "other") and
+    /// of the views by labels ("group:ops/daily", "layer:back").
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(super) collapsed_groups: BTreeSet<String>,
     /// Public pane ids in the order agents were arranged by hand inside their
@@ -557,7 +559,10 @@ impl SidebarFolders {
     }
 
     pub(super) fn toggle_group(&mut self, head: GroupHead) {
-        let key = head.key();
+        self.toggle_group_key(head.key());
+    }
+
+    pub(super) fn toggle_group_key(&mut self, key: String) {
         if !self.collapsed_groups.remove(&key) {
             self.collapsed_groups.insert(key);
         }
@@ -677,6 +682,8 @@ pub(super) enum SpacesRow {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum AgentListRow {
     Folder(FolderRow),
+    /// The head of a group in the views by labels.
+    Direction(super::agent_directions::DirectionRow),
     Agent {
         pane_id: String,
         depth: u16,
@@ -1062,7 +1069,7 @@ pub(super) fn agent_is_todo(agent: &crate::protocol::ClientShellAgent) -> bool {
         .any(|(key, _)| key == crate::pane_todo::TODO_TOKEN)
 }
 
-fn agent_text(
+pub(super) fn agent_text(
     snapshot: &ClientShellSnapshot,
     agent: &crate::protocol::ClientShellAgent,
     folder: Option<&str>,
@@ -1183,9 +1190,10 @@ pub(super) fn agent_order_in_folders(
         .into_iter()
         .filter_map(|row| match row {
             AgentListRow::Agent { pane_id, .. } => Some(pane_id),
-            AgentListRow::Folder(_) | AgentListRow::Group { .. } | AgentListRow::Closed { .. } => {
-                None
-            }
+            AgentListRow::Folder(_)
+            | AgentListRow::Direction(_)
+            | AgentListRow::Group { .. }
+            | AgentListRow::Closed { .. } => None,
         })
         .collect()
 }
@@ -1232,24 +1240,28 @@ pub(super) fn waiting_agent_order(snapshot: &ClientShellSnapshot) -> Vec<String>
 }
 
 /// The agents list of a sidebar with folders: the folder tree (agents in
-/// their spaces' order inside each folder), or, sorted by priority, everyone
+/// their spaces' order inside each folder); sorted by priority, everyone
 /// in the groups todo, question, limit, done, working, idle and other, with
-/// TODO split again
-/// by those states under heads of their own.
+/// TODO split again by those states under heads of their own; or the groups of
+/// the agents' labels (see `agent_directions`).
 pub(super) fn agent_panel_rows(
     snapshot: &ClientShellSnapshot,
     folders: &SidebarFolders,
-    by_priority: bool,
+    view: AgentPanelSortConfig,
     filter: &SidebarFilter,
 ) -> Vec<AgentListRow> {
-    let mut rows = if by_priority {
-        priority_rows(snapshot, folders, filter)
-    } else {
-        let order = super::agent_sidebar::ordered_agent_pane_ids(
-            snapshot,
-            crate::config::AgentPanelSortConfig::Spaces,
-        );
-        agent_list_rows(snapshot, &order, folders, filter)
+    let mut rows = match view {
+        AgentPanelSortConfig::Priority => priority_rows(snapshot, folders, filter),
+        AgentPanelSortConfig::Directions | AgentPanelSortConfig::Layers => {
+            super::agent_directions::label_group_rows(snapshot, folders, view, filter)
+        }
+        AgentPanelSortConfig::Spaces => {
+            let order = super::agent_sidebar::ordered_agent_pane_ids(
+                snapshot,
+                AgentPanelSortConfig::Spaces,
+            );
+            agent_list_rows(snapshot, &order, folders, filter)
+        }
     };
     rows.extend(closed_rows(folders, filter));
     rows
@@ -1364,16 +1376,21 @@ fn priority_rows(
 pub(super) fn agent_panel_order(
     snapshot: &ClientShellSnapshot,
     folders: &SidebarFolders,
-    by_priority: bool,
+    view: AgentPanelSortConfig,
 ) -> Vec<String> {
-    if by_priority {
-        return priority_agent_order(snapshot);
+    match view {
+        AgentPanelSortConfig::Priority => priority_agent_order(snapshot),
+        AgentPanelSortConfig::Directions | AgentPanelSortConfig::Layers => {
+            super::agent_directions::label_group_order(snapshot, view)
+        }
+        AgentPanelSortConfig::Spaces => {
+            let order = super::agent_sidebar::ordered_agent_pane_ids(
+                snapshot,
+                AgentPanelSortConfig::Spaces,
+            );
+            agent_order_in_folders(snapshot, order, folders)
+        }
     }
-    let order = super::agent_sidebar::ordered_agent_pane_ids(
-        snapshot,
-        crate::config::AgentPanelSortConfig::Spaces,
-    );
-    agent_order_in_folders(snapshot, order, folders)
 }
 
 /// The first row of the worktree group a workspace belongs to: the row a

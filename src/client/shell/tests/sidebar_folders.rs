@@ -723,7 +723,10 @@ fn layout_view_and_filter_survive_a_restart() {
     );
     assert_eq!(reloaded.folders.sibling_folders(None), ["b", "a"]);
     assert_eq!(reloaded.folders.space_folder("w2"), Some("b"));
-    assert!(reloaded.agents_by_priority());
+    assert_eq!(
+        reloaded.config.agent_panel_sort,
+        crate::config::AgentPanelSortConfig::Priority
+    );
     assert_eq!(reloaded.sidebar_filter, "review");
     crate::client::shell::preferences::remove_layout_files(&path);
 }

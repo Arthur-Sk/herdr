@@ -1935,6 +1935,13 @@ impl TerminalState {
     }
 
     /// The id of the Claude session this terminal runs or last ran.
+    /// The id of the agent session the terminal runs: what its display labels
+    /// are kept under.
+    pub(crate) fn agent_session_key(&self) -> Option<String> {
+        self.current_session_identity_for_persistence()
+            .map(|(_, _, _, value)| value)
+    }
+
     pub(crate) fn claude_session_id(&self) -> Option<String> {
         self.current_session_identity_for_persistence()
             .filter(|(_, agent, kind, _)| {

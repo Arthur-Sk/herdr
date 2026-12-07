@@ -2,8 +2,10 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 mod actions;
 mod agent_card;
+mod agent_directions;
 mod agent_insight_view;
 mod agent_menu;
+mod agent_pins;
 mod agent_sidebar;
 mod aggregate_navigation;
 mod machine_diagnostics;

@@ -172,7 +172,7 @@ impl ClientContextMenuOverlay {
             ClientContextMenuTarget::SidebarSection {
                 section,
                 filtered,
-                agents_by_priority,
+                next_agent_view,
                 sweep,
                 undo,
                 closed,
@@ -180,10 +180,11 @@ impl ClientContextMenuOverlay {
                 let mut items = Vec::new();
                 if *section == super::folders::FolderSection::Agents {
                     items.push(item(
-                        if *agents_by_priority {
-                            "Show folders"
-                        } else {
-                            "Show by priority"
+                        match next_agent_view {
+                            crate::config::AgentPanelSortConfig::Spaces => "Show folders",
+                            crate::config::AgentPanelSortConfig::Priority => "Show by priority",
+                            crate::config::AgentPanelSortConfig::Directions => "Show by direction",
+                            crate::config::AgentPanelSortConfig::Layers => "Show by layer",
                         },
                         Action::ToggleAgentView,
                     ));
@@ -424,7 +425,7 @@ impl ClientShellState {
             target: ClientContextMenuTarget::SidebarSection {
                 section,
                 filtered: !self.sidebar_filter.trim().is_empty(),
-                agents_by_priority: self.agents_by_priority(),
+                next_agent_view: self.next_agent_view(),
                 sweep: self.endpoint_offers("agent.sweep"),
                 undo: !self.layout_undo.is_empty(),
                 closed: !self.folders.closed.is_empty(),

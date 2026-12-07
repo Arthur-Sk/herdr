@@ -1,0 +1,400 @@
+use super::*;
+use crate::config::AgentPanelSortConfig;
+
+const SIZE: (u16, u16) = (110, 40);
+
+fn labelled(
+    workspace_id: &str,
+    status: AgentStatus,
+    labels: &[(&str, &str)],
+) -> crate::protocol::ClientShellAgent {
+    crate::protocol::ClientShellAgent {
+        pane_id: format!("{workspace_id}:p1"),
+        workspace_id: workspace_id.into(),
+        tab_id: format!("{workspace_id}:t1"),
+        name: Some("claude".into()),
+        display_agent: None,
+        agent: Some("claude".into()),
+        title: Some(format!("work in {workspace_id}")),
+        terminal_title: None,
+        terminal_title_stripped: None,
+        agent_status: status,
+        state_change_seq: 1,
+        state_labels: Vec::new(),
+        tokens: labels
+            .iter()
+            .map(|(key, value)| (format!("herdr.label.{key}"), (*value).to_owned()))
+            .collect(),
+        focused: false,
+    }
+}
+
+/// One space with one tab and pane per agent.
+fn state_with(
+    agents: Vec<crate::protocol::ClientShellAgent>,
+    config: ClientShellConfig,
+) -> ClientShellState {
+    let mut projected = snapshot();
+    let ids = agents
+        .iter()
+        .map(|agent| agent.workspace_id.clone())
+        .collect::<Vec<_>>();
+    projected.focused_workspace_id = ids.first().cloned();
+    projected.focused_tab_id = ids.first().map(|id| format!("{id}:t1"));
+    projected.focused_pane_id = ids.first().map(|id| format!("{id}:p1"));
+    projected.workspaces = ids
+        .iter()
+        .enumerate()
+        .map(|(index, id)| ClientShellWorkspace {
+            workspace_id: id.clone(),
+            active_tab_id: format!("{id}:t1"),
+            new_workspace_cwd: "/repo".into(),
+            number: index + 1,
+            label: format!("space-{id}"),
+            custom_label: true,
+            branch: None,
+            git_ahead_behind: None,
+            tokens: Vec::new(),
+            worktree: None,
+            focused: index == 0,
+            agent_status: AgentStatus::Idle,
+        })
+        .collect();
+    projected.tabs = ids
+        .iter()
+        .enumerate()
+        .map(|(index, id)| ClientShellTab {
+            tab_id: format!("{id}:t1"),
+            workspace_id: id.clone(),
+            number: 1,
+            label: format!("tab-{id}"),
+            custom_label: true,
+            zoomed: false,
+            focused: index == 0,
+            agent_status: AgentStatus::Idle,
+        })
+        .collect();
+    projected.panes = ids
+        .iter()
+        .enumerate()
+        .map(|(index, id)| ClientShellPane {
+            pane_id: format!("{id}:p1"),
+            workspace_id: id.clone(),
+            tab_id: format!("{id}:t1"),
+            label: None,
+            cwd: Some("/repo".into()),
+            foreground_cwd: Some("/repo".into()),
+            focused: index == 0,
+            right_click_passthrough: false,
+        })
+        .collect();
+    projected.agents = agents;
+    let mut state = ClientShellState::new(config);
+    state.set_snapshot(Box::new(projected));
+    let mut pane_surface = surface();
+    pane_surface.panes[0].pane_id = format!("{}:p1", ids[0]);
+    state.set_pane_surface(pane_surface);
+    state.set_endpoint_methods(Some(vec!["pane.focus".to_owned()]));
+    state
+}
+
+fn directions_state() -> ClientShellState {
+    let mut config = ClientShellConfig::from_config(&Config::default());
+    config.agent_panel_sort = AgentPanelSortConfig::Directions;
+    state_with(
+        vec![
+            labelled(
+                "w1",
+                AgentStatus::Working,
+                &[("group", "thex"), ("name", "coder")],
+            ),
+            labelled(
+                "w2",
+                AgentStatus::Idle,
+                &[
+                    ("group", "thex"),
+                    ("name", "thex-head"),
+                    ("role", "lead"),
+                    ("lead", "1"),
+                ],
+            ),
+            labelled(
+                "w3",
+                AgentStatus::Blocked,
+                &[("group", "ops/daily"), ("name", "daily")],
+            ),
+            labelled(
+                "w4",
+                AgentStatus::Idle,
+                &[
+                    ("group", "ops"),
+                    ("name", "Head"),
+                    ("role", "head"),
+                    ("pin", "1"),
+                ],
+            ),
+            labelled("w5", AgentStatus::Idle, &[]),
+        ],
+        config,
+    )
+}
+
+/// The sidebar's lines, right ends trimmed.
+fn sidebar_lines(state: &mut ClientShellState) -> Vec<String> {
+    let frame = state.compose(SIZE.0, SIZE.1).expect("sidebar frame");
+    let width = state.sidebar_width as usize;
+    frame
+        .cells
+        .chunks(frame.width as usize)
+        .map(|row| {
+            row.iter()
+                .take(width.saturating_sub(1))
+                .map(|cell| cell.symbol.as_str())
+                .collect::<String>()
+                .trim_end()
+                .to_owned()
+        })
+        .collect()
+}
+
+fn line_of(lines: &[String], text: &str) -> usize {
+    lines
+        .iter()
+        .position(|line| line.contains(text))
+        .unwrap_or_else(|| panic!("{text:?} in\n{}", lines.join("\n")))
+}
+
+fn shown_agents(state: &ClientShellState) -> Vec<String> {
+    state
+        .hits
+        .agents
+        .iter()
+        .map(|(_, pane_id)| pane_id.clone())
+        .collect()
+}
+
+fn click(state: &mut ClientShellState, rect: Rect) {
+    for kind in [
+        MouseEventKind::Down(MouseButton::Left),
+        MouseEventKind::Up(MouseButton::Left),
+    ] {
+        state.handle_raw_events(vec![RawInputEvent::Mouse(crossterm::event::MouseEvent {
+            kind,
+            column: rect.x + 1,
+            row: rect.y,
+            modifiers: KeyModifiers::empty(),
+        })]);
+    }
+}
+
+#[test]
+fn directions_view_pins_the_head_and_groups_agents_above_the_spaces() {
+    let mut state = directions_state();
+    let lines = sidebar_lines(&mut state);
+    let text = lines.join("\n");
+
+    assert!(lines[0].starts_with(" agents"), "{text}");
+    assert!(lines[0].ends_with("directions"), "{text}");
+    assert!(lines[0].contains("1 wait"), "{text}");
+    // The line under the title is the logins' limits, empty without insight;
+    // the pinned head follows it.
+    assert!(
+        lines[2].contains("Head") && lines[2].contains("head"),
+        "{text}"
+    );
+
+    let ops = line_of(&lines, "▾ ops");
+    let daily = line_of(&lines, "▾ daily");
+    let thex = line_of(&lines, "▾ thex");
+    let unlabeled = line_of(&lines, "▾ unlabeled");
+    let spaces = line_of(&lines, "▾ spaces");
+    assert!(
+        2 < ops && ops < daily && daily < thex && thex < unlabeled && unlabeled < spaces,
+        "{text}"
+    );
+    assert!(lines[spaces - 1].starts_with('─'), "{text}");
+    assert_eq!(state.hits.sidebar_section_divider.y as usize, spaces - 1);
+    assert!(
+        lines[line_of(&lines, "thex-head")].contains("· lead"),
+        "{text}"
+    );
+    assert!(
+        lines[line_of(&lines, "thex-head") + 1].contains("tab-w2"),
+        "{text}"
+    );
+
+    // Pinned first; in thex the working agent comes before the idle lead.
+    assert_eq!(
+        shown_agents(&state),
+        ["w4:p1", "w3:p1", "w1:p1", "w2:p1", "w5:p1"]
+    );
+    let snapshot = state.snapshot.clone().unwrap();
+    assert_eq!(
+        state.sidebar_agent_order(&snapshot),
+        ["w4:p1", "w3:p1", "w1:p1", "w2:p1", "w5:p1"]
+    );
+}
+
+#[test]
+fn a_click_on_a_group_head_folds_it() {
+    let mut state = directions_state();
+    sidebar_lines(&mut state);
+    let (rect, _) = state
+        .hits
+        .direction_groups
+        .iter()
+        .find(|(_, key)| key == "group:thex")
+        .cloned()
+        .expect("thex head");
+    click(&mut state, rect);
+    assert!(state.folders.collapsed_groups.contains("group:thex"));
+    let lines = sidebar_lines(&mut state);
+    assert!(
+        lines[line_of(&lines, "▸ thex")].contains('●'),
+        "{}",
+        lines.join("\n")
+    );
+    assert_eq!(shown_agents(&state), ["w4:p1", "w3:p1", "w5:p1"]);
+}
+
+#[test]
+fn the_view_toggle_reaches_the_label_views_once_agents_carry_labels() {
+    let config = || ClientShellConfig::from_config(&Config::default());
+    let mut state = state_with(
+        vec![
+            labelled("w1", AgentStatus::Idle, &[]),
+            labelled("w2", AgentStatus::Idle, &[]),
+        ],
+        config(),
+    );
+    let mut views = Vec::new();
+    for _ in 0..2 {
+        sidebar_lines(&mut state);
+        let target = state.hits.agent_sort_toggle;
+        click(&mut state, target);
+        views.push(state.config.agent_panel_sort);
+    }
+    assert_eq!(
+        views,
+        [AgentPanelSortConfig::Priority, AgentPanelSortConfig::Spaces]
+    );
+
+    let mut state = state_with(
+        vec![
+            labelled("w1", AgentStatus::Idle, &[("group", "thex")]),
+            labelled("w2", AgentStatus::Idle, &[("layer", "back")]),
+        ],
+        config(),
+    );
+    let mut views = Vec::new();
+    for _ in 0..4 {
+        sidebar_lines(&mut state);
+        let target = state.hits.agent_sort_toggle;
+        click(&mut state, target);
+        views.push(state.config.agent_panel_sort);
+    }
+    assert_eq!(
+        views,
+        [
+            AgentPanelSortConfig::Priority,
+            AgentPanelSortConfig::Directions,
+            AgentPanelSortConfig::Layers,
+            AgentPanelSortConfig::Spaces,
+        ]
+    );
+}
+
+#[test]
+fn label_views_and_folded_spaces_survive_a_restart_and_an_older_build() {
+    let path = std::env::temp_dir().join(format!(
+        "herdr-agent-directions-layout-{}.json",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&path);
+    let config =
+        || ClientShellConfig::from_config(&Config::default()).with_preferences_path(path.clone());
+    let mut state = state_with(
+        vec![
+            labelled("w1", AgentStatus::Idle, &[("group", "thex")]),
+            labelled("w2", AgentStatus::Idle, &[]),
+        ],
+        config(),
+    );
+    for _ in 0..2 {
+        sidebar_lines(&mut state);
+        let target = state.hits.agent_sort_toggle;
+        click(&mut state, target);
+    }
+    assert_eq!(
+        state.config.agent_panel_sort,
+        AgentPanelSortConfig::Directions
+    );
+    sidebar_lines(&mut state);
+    let target = state.hits.spaces_fold_toggle;
+    click(&mut state, target);
+    assert!(state.spaces_collapsed);
+    let lines = sidebar_lines(&mut state);
+    assert!(state.hits.workspaces.is_empty(), "{}", lines.join("\n"));
+    assert!(lines[line_of(&lines, "▸ spaces") + 1].contains("new"));
+
+    let raw: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(raw["agent_panel_sort"], "priority");
+    assert_eq!(raw["agent_panel_view"], "directions");
+    assert_eq!(raw["spaces_collapsed"], true);
+
+    let reloaded = ClientShellState::new(config());
+    assert_eq!(
+        reloaded.config.agent_panel_sort,
+        AgentPanelSortConfig::Directions
+    );
+    assert!(reloaded.spaces_collapsed);
+
+    // An older build that switched the view rewrote only the sort it knows.
+    let mut raw = raw;
+    raw["agent_panel_sort"] = "spaces".into();
+    raw.as_object_mut().unwrap().remove("layout_format");
+    std::fs::write(&path, raw.to_string()).unwrap();
+    let reloaded = ClientShellState::new(config());
+    assert_eq!(
+        reloaded.config.agent_panel_sort,
+        AgentPanelSortConfig::Spaces
+    );
+    crate::client::shell::preferences::remove_layout_files(&path);
+}
+
+#[test]
+fn dragging_the_divider_below_the_agents_sizes_and_opens_the_spaces() {
+    let mut state = directions_state();
+    state.spaces_collapsed = true;
+    sidebar_lines(&mut state);
+    let divider = state.hits.sidebar_section_divider;
+    let height = state.hits.sidebar_divider.height;
+    let target = state.hits.sidebar_divider.y + height / 2;
+    state.handle_raw_events(
+        [
+            MouseEventKind::Down(MouseButton::Left),
+            MouseEventKind::Drag(MouseButton::Left),
+            MouseEventKind::Up(MouseButton::Left),
+        ]
+        .into_iter()
+        .zip([divider.y, target, target])
+        .map(|(kind, row)| {
+            RawInputEvent::Mouse(crossterm::event::MouseEvent {
+                kind,
+                column: divider.x + 2,
+                row,
+                modifiers: KeyModifiers::empty(),
+            })
+        })
+        .collect(),
+    );
+    assert!(!state.spaces_collapsed);
+    assert!(
+        (state.sidebar_section_split - 0.5).abs() < 0.05,
+        "{}",
+        state.sidebar_section_split
+    );
+    sidebar_lines(&mut state);
+    assert_eq!(state.hits.sidebar_section_divider.y, target);
+}

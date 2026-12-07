@@ -981,6 +981,7 @@ mod tests {
                     uuid: "a1".into(),
                     excerpt: "Merge now?".into(),
                     asks,
+                    at: None,
                 }),
                 context_tokens: Some(1_000),
                 model: Some("claude-opus-5-5".into()),

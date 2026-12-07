@@ -55,6 +55,26 @@ fn push_insight_tokens(
     tokens.extend(app.agent_insight_tokens(terminal, logins_json));
 }
 
+/// Carries the display labels of the agent's session to the TUI as reserved
+/// agent tokens (see `crate::agent_labels`).
+fn push_label_tokens(app: &app::App, pane_id: &str, tokens: &mut Vec<(String, String)>) {
+    tokens.retain(|(key, _)| !crate::agent_labels::ALL_TOKENS.contains(&key.as_str()));
+    if let Some(labels) = app
+        .parse_pane_id(pane_id)
+        .and_then(|(workspace_index, pane_id)| {
+            app.state
+                .workspaces
+                .get(workspace_index)?
+                .terminal_id(pane_id)
+        })
+        .and_then(|terminal_id| app.state.terminals.get(terminal_id))
+        .and_then(crate::terminal::TerminalState::agent_session_key)
+        .and_then(|session| app.state.agent_labels.get(&session))
+    {
+        tokens.extend(crate::agent_labels::tokens(labels));
+    }
+}
+
 #[cfg(test)]
 pub(super) fn snapshot(
     app: &app::App,
@@ -212,6 +232,7 @@ pub(super) fn snapshot_with_completions(
             let mut tokens = agent.tokens.into_iter().collect::<Vec<_>>();
             push_todo_tokens(app, &pane_id, &mut tokens);
             push_insight_tokens(app, &pane_id, &logins_json, &mut tokens);
+            push_label_tokens(app, &pane_id, &mut tokens);
             tokens.sort_by(|left, right| left.0.cmp(&right.0));
             protocol::ClientShellAgent {
                 pane_id,

@@ -27,6 +27,16 @@ impl ClientShellState {
             return;
         }
         let ratio = row.saturating_sub(divider.y) as f32 / divider.height as f32;
+        // The split is the spaces' share; below the agents they take the rest.
+        let ratio = if super::render::agents_above_spaces(&self.config) {
+            if self.spaces_collapsed {
+                self.spaces_collapsed = false;
+                outcome.repaint = true;
+            }
+            1.0 - ratio
+        } else {
+            ratio
+        };
         let ratio = ratio.clamp(0.1, 0.9);
         if (self.sidebar_section_split - ratio).abs() > f32::EPSILON {
             self.sidebar_section_split = ratio;
@@ -2239,6 +2249,13 @@ impl ClientShellState {
                     self.toggle_agent_view(outcome);
                     return;
                 }
+                if super::contains(self.hits.spaces_fold_toggle, point) {
+                    self.spaces_collapsed = !self.spaces_collapsed;
+                    self.workspace_scroll = 0;
+                    self.persist_chrome_preferences(outcome);
+                    outcome.repaint = true;
+                    return;
+                }
                 if self.handle_endpoint_machine_click(point, outcome) {
                     return;
                 }
@@ -2297,6 +2314,18 @@ impl ClientShellState {
                     .map(|(_, group)| *group)
                 {
                     self.folders.toggle_group(group);
+                    self.persist_chrome_preferences(outcome);
+                    outcome.repaint = true;
+                    return;
+                }
+                if let Some(key) = self
+                    .hits
+                    .direction_groups
+                    .iter()
+                    .find(|(rect, _)| super::contains(*rect, point))
+                    .map(|(_, key)| key.clone())
+                {
+                    self.folders.toggle_group_key(key);
                     self.persist_chrome_preferences(outcome);
                     outcome.repaint = true;
                     return;

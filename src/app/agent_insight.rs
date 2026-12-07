@@ -222,6 +222,9 @@ impl App {
         let found = &state.insight;
         if let Some(message) = &found.last_message {
             tokens.push((insight::EXCERPT_TOKEN.to_owned(), message.excerpt.clone()));
+            if let Some(at) = message.at {
+                tokens.push((insight::STOPPED_AT_TOKEN.to_owned(), at.to_string()));
+            }
         }
         if state.open_question().is_some() {
             tokens.push((insight::QUESTION_TOKEN.to_owned(), "1".to_owned()));
@@ -302,6 +305,12 @@ pub(crate) fn agent_insight_info(
         context_tokens: state.insight.context_tokens,
         model: state.insight.model.clone(),
         resume_argv: terminal.reported_resume().map(|resume| resume.argv.clone()),
+        stopped_at: state
+            .insight
+            .last_message
+            .as_ref()
+            .and_then(|message| message.at)
+            .filter(|_| !working),
     })
 }
 

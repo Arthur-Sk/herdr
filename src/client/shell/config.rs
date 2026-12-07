@@ -46,7 +46,7 @@ impl ClientShellState {
             })
             .collect::<Vec<_>>();
         remote_collapsed_groups.sort_by(|left, right| left.profile_id.cmp(&right.profile_id));
-        preferences::ClientChromePreferences {
+        let mut layout = preferences::ClientChromePreferences {
             sidebar_width: self.sidebar_width_manual.then_some(self.sidebar_width),
             sidebar_section_split: self
                 .sidebar_section_split_manual
@@ -54,9 +54,9 @@ impl ClientShellState {
             sidebar_collapsed: self
                 .sidebar_collapsed_manual
                 .then_some(self.sidebar_collapsed),
-            agent_panel_sort: self
-                .agent_panel_sort_manual
-                .then_some(self.config.agent_panel_sort),
+            agent_panel_sort: None,
+            agent_panel_view: None,
+            spaces_collapsed: self.spaces_collapsed.then_some(true),
             collapsed_groups,
             remote_collapsed_groups,
             folders: super::folders::SidebarFolders {
@@ -64,7 +64,12 @@ impl ClientShellState {
                 ..self.folders.clone()
             },
             unknown: Default::default(),
-        }
+        };
+        layout.set_agent_view(
+            self.agent_panel_sort_manual
+                .then_some(self.config.agent_panel_sort),
+        );
+        layout
     }
 
     /// Saves this window's changes over what other windows of the endpoint

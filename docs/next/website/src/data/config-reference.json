@@ -1044,10 +1044,12 @@
           "key": "ui.agent_panel_sort",
           "type": "enum",
           "default": "\"spaces\"",
-          "description": "Agent sidebar ordering. Saved values are \"spaces\" or \"priority\"; \"workspaces\" is accepted as an alias for \"spaces\".",
+          "description": "Agent sidebar ordering. Saved values are \"spaces\", \"priority\", \"directions\" or \"layers\"; \"workspaces\" is accepted as an alias for \"spaces\". \"directions\" groups agents by the group label set with `herdr agent label`, \"layers\" by their layer label; both put the agents panel above the spaces.",
           "values": [
             "spaces",
-            "priority"
+            "priority",
+            "directions",
+            "layers"
           ]
         },
         {

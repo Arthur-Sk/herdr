@@ -106,7 +106,7 @@ Raw socket method names use dot notation:
 | Pane | `pane.split`, `pane.swap`, `pane.move`, `pane.zoom`, `pane.layout`, `pane.process_info`, `pane.neighbor`, `pane.edges`, `pane.focus_direction`, `pane.resize`, `pane.list`, `pane.current`, `pane.get`, `pane.rename`, `pane.send_text`, `pane.send_keys`, `pane.send_input`, `pane.read`, `pane.report_agent`, `pane.report_agent_session`, `pane.report_metadata`, `pane.clear_agent_authority`, `pane.release_agent`, `pane.close`, `pane.wait_for_output` |
 | Popup | `popup.close` |
 | Layout | `layout.export`, `layout.apply`, `layout.set_split_ratio` |
-| Agent | `agent.list`, `agent.get`, `agent.read`, `agent.explain`, `agent.send_keys`, `agent.prompt`, `agent.wait`, `agent.rename`, `agent.focus`, `agent.start`, `agent.view.set`, `agent.view.clear` |
+| Agent | `agent.list`, `agent.get`, `agent.read`, `agent.explain`, `agent.send_keys`, `agent.prompt`, `agent.wait`, `agent.rename`, `agent.focus`, `agent.start`, `agent.view.set`, `agent.view.clear`, `agent.labels.set`, `agent.labels.list` |
 | Events | `events.subscribe`, `events.wait` |
 | Integrations | `integration.install`, `integration.uninstall` |
 | Plugins | `plugin.link`, `plugin.list`, `plugin.unlink`, `plugin.enable`, `plugin.disable`, `plugin.action.list`, `plugin.action.invoke`, `plugin.log.list`, `plugin.pane.open`, `plugin.pane.focus`, `plugin.pane.close` |
@@ -445,6 +445,42 @@ Clear unconditionally, or only when the named source still owns the view:
 
 A source mismatch leaves the active view unchanged. Set and clear responses use
 `type: "agent_view"` and report `active`, `source`, and optional `label`.
+
+## Agent labels
+
+`agent.labels.set` attaches display labels to an agent session: `name`,
+`group` (a path such as `"ops/daily"`, at most four parts), `layer`, `role`,
+`lead` and `pinned`. Herdr only shows them; it never acts on them. They are
+keyed by the agent's session id (the one `pane.report_agent_session` reported),
+not by the pane, so they follow the session across server restarts and do not
+stick to a pane another session reuses. They are saved with the session.
+
+Give either the agent `target` (a live agent name or pane id, whose session
+must already be known) or the `session` id itself, which works before the
+agent is running. A set replaces every label of the session; send `clear`
+alone to remove them.
+
+```json
+{"id":"labels","method":"agent.labels.set","params":{"session":"0eff2dd2-5e5a-4383-ac2f-d22e17f049bc","name":"Head","group":"ops/orchestrator","role":"head","pinned":true}}
+{"id":"labels_target","method":"agent.labels.set","params":{"target":"w1:p2","group":"thex","role":"direction-head","lead":true}}
+{"id":"labels_clear","method":"agent.labels.set","params":{"session":"0eff2dd2-5e5a-4383-ac2f-d22e17f049bc","clear":true}}
+{"id":"labels_list","method":"agent.labels.list","params":{}}
+```
+
+The set response uses `type: "agent_labels"` with `session`, the stored
+`labels` (absent after a clear) and the `pane_id` that runs the session now, if
+any. `agent.labels.list` returns `type: "agent_labels_list"` with `entries`:
+`session`, `labels`, `updated_at` (Unix seconds) and `pane_id`. Text labels are
+trimmed and capped at 80 characters; Herdr keeps the labels of at most 512
+sessions and drops the least recently set past that. `agent.list` and
+`agent.get` report an agent's labels as `labels`.
+
+The TUI's agents panel groups agents by these labels in two views,
+`ui.agent_panel_sort = "directions"` (by `group`, as a tree) and `"layers"` (by
+`layer`), which the panel's view toggle also reaches once an agent carries the
+label. Pinned agents stand above the groups, one line each; a lead comes first
+among the agents of its group in the same state. In these views the agents
+panel sits above the spaces, which fold to their header.
 
 ## Plugin APIs
 

@@ -89,7 +89,7 @@ impl ClientShellState {
         folders::agent_panel_rows(
             snapshot,
             &self.folders,
-            self.agents_by_priority(),
+            self.config.agent_panel_sort,
             &self.active_sidebar_filter(),
         )
             .iter()
@@ -106,7 +106,7 @@ impl ClientShellState {
                 self.config.agent_panel_sort,
             );
         }
-        folders::agent_panel_order(snapshot, &self.folders, self.agents_by_priority())
+        folders::agent_panel_order(snapshot, &self.folders, self.config.agent_panel_sort)
     }
 
     pub(super) fn open_move_to_folder(&mut self, item: FolderItem) {
@@ -367,7 +367,7 @@ impl ClientShellState {
             FolderSection::Agents => folders::agent_panel_rows(
                 snapshot,
                 &self.folders,
-                self.agents_by_priority(),
+                self.config.agent_panel_sort,
                 &filter,
             )
             .into_iter()
@@ -381,6 +381,7 @@ impl ClientShellState {
                         workspace_id: agent.workspace_id.clone(),
                     }),
                 folders::AgentListRow::Folder(_)
+                | folders::AgentListRow::Direction(_)
                 | folders::AgentListRow::Group { .. }
                 | folders::AgentListRow::Closed { .. } => None,
             })
@@ -541,20 +542,37 @@ impl ClientShellState {
         outcome.repaint = true;
     }
 
-    /// The agents list sorted by priority: with folders, the view of TODO,
-    /// done, working, idle and other agents in place of the folder tree.
-    pub(super) fn agents_by_priority(&self) -> bool {
-        self.config.agent_panel_sort == crate::config::AgentPanelSortConfig::Priority
+    /// The view the agents list switches to next: folders (or grouped by space
+    /// without folders), priority, then each view by labels that some agent's
+    /// labels fill.
+    pub(super) fn next_agent_view(&self) -> crate::config::AgentPanelSortConfig {
+        use crate::config::AgentPanelSortConfig;
+
+        const CYCLE: [AgentPanelSortConfig; 4] = [
+            AgentPanelSortConfig::Spaces,
+            AgentPanelSortConfig::Priority,
+            AgentPanelSortConfig::Directions,
+            AgentPanelSortConfig::Layers,
+        ];
+        let current = CYCLE
+            .iter()
+            .position(|view| *view == self.config.agent_panel_sort)
+            .unwrap_or(0);
+        (1..CYCLE.len())
+            .map(|step| CYCLE[(current + step) % CYCLE.len()])
+            .find(|view| {
+                !super::agent_directions::groups_by_labels(*view)
+                    || self.snapshot.as_deref().is_some_and(|snapshot| {
+                        super::agent_directions::any_labelled(snapshot, *view)
+                    })
+            })
+            .unwrap_or(AgentPanelSortConfig::Spaces)
     }
 
-    /// Switches the agents list between its two views: folders (or grouped by
-    /// space without folders) and priority. Kept in the chrome preferences.
+    /// Switches the agents list to its next view. Kept in the chrome
+    /// preferences.
     pub(super) fn toggle_agent_view(&mut self, outcome: &mut ClientShellInput) {
-        self.config.agent_panel_sort = if self.agents_by_priority() {
-            crate::config::AgentPanelSortConfig::Spaces
-        } else {
-            crate::config::AgentPanelSortConfig::Priority
-        };
+        self.config.agent_panel_sort = self.next_agent_view();
         self.agent_panel_sort_manual = true;
         self.agent_scroll = 0;
         self.persist_chrome_preferences(outcome);
@@ -763,7 +781,7 @@ impl ClientShellState {
         pane_id: &str,
         point: (u16, u16),
     ) -> Option<(String, bool)> {
-        if self.agents_by_priority() {
+        if self.config.agent_panel_sort != crate::config::AgentPanelSortConfig::Spaces {
             return None;
         }
         let (_, sibling) = self
@@ -772,7 +790,11 @@ impl ClientShellState {
             .iter()
             .find(|(rect, other)| super::contains(*rect, point) && other != pane_id)?;
         let snapshot = self.snapshot.as_deref()?;
-        let order = folders::agent_panel_order(snapshot, &self.folders, false);
+        let order = folders::agent_panel_order(
+            snapshot,
+            &self.folders,
+            crate::config::AgentPanelSortConfig::Spaces,
+        );
         let position = |pane_id: &str| order.iter().position(|candidate| candidate == pane_id);
         Some((sibling.clone(), position(pane_id) < position(sibling)))
     }
@@ -796,10 +818,14 @@ impl ClientShellState {
                 .map(|agent| self.folders.agent_folder(pane_id, &agent.workspace_id))
         };
         let folder = folder_of(sibling);
-        let siblings = folders::agent_panel_order(snapshot, &self.folders, false)
-            .into_iter()
-            .filter(|candidate| folder_of(candidate) == folder)
-            .collect::<Vec<_>>();
+        let siblings = folders::agent_panel_order(
+            snapshot,
+            &self.folders,
+            crate::config::AgentPanelSortConfig::Spaces,
+        )
+        .into_iter()
+        .filter(|candidate| folder_of(candidate) == folder)
+        .collect::<Vec<_>>();
         if self.folders.place_agent(pane_id, sibling, after, siblings) {
             self.persist_chrome_preferences(outcome);
         }

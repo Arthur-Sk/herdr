@@ -20,6 +20,7 @@ fn params(args: &[&str]) -> serde_json::Value {
         Operation::Wait(params) => Method::AgentWait(params),
         Operation::Prompt(params) => Method::AgentPrompt(params),
         Operation::Start(params) => Method::AgentStart(params),
+        Operation::Label(params) => Method::AgentLabelsSet(params),
         _ => panic!("expected API params"),
     };
     serde_json::to_value(Request {
@@ -185,6 +186,34 @@ fn agent_projection_rename_and_local_adapters() {
 }
 
 #[test]
+fn agent_projection_labels_by_target_or_session() {
+    assert_eq!(
+        params(&[
+            "label",
+            "--agent-session",
+            "s-1",
+            "--name",
+            "Head",
+            "--group",
+            "ops/daily",
+            "--role",
+            "head",
+            "--pin",
+        ]),
+        serde_json::json!({"session":"s-1", "name":"Head", "group":"ops/daily", "role":"head", "pinned":true})
+    );
+    assert_eq!(
+        params(&["label", "w1:p2", "--layer", "back", "--lead"]),
+        serde_json::json!({"target":"w1:p2", "layer":"back", "lead":true})
+    );
+    assert_eq!(
+        params(&["label", "--agent-session", "s-1", "--clear"]),
+        serde_json::json!({"session":"s-1", "clear":true})
+    );
+    assert!(matches!(parse(&["labels"]).unwrap(), Operation::Labels));
+}
+
+#[test]
 fn agent_projection_clap_relations_and_help_before_transport() {
     super::command().debug_assert();
     for args in [
@@ -198,6 +227,9 @@ fn agent_projection_clap_relations_and_help_before_transport() {
         vec!["start", "name", "--kind=codex"],
         vec!["explain", "--file=file"],
         vec!["explain", "opaque", "--agent=codex"],
+        vec!["label", "--name=Head"],
+        vec!["label", "w1:p1", "--agent-session=s-1", "--name=Head"],
+        vec!["label", "w1:p1", "--clear", "--name=Head"],
     ] {
         assert!(
             matches!(parse(&args), Err(ParseError::Clap(error)) if error.exit_code() == 2),

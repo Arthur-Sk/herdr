@@ -98,6 +98,8 @@ pub(super) struct ShellHitMap {
     pub(super) closed_agents: Vec<(Rect, String)>,
     pub(super) folders: Vec<FolderHit>,
     pub(super) spaces_header: Rect,
+    /// The spaces title where the spaces fold (see `sidebar::agents_above_spaces`).
+    pub(super) spaces_fold_toggle: Rect,
     pub(super) agents_header: Rect,
     pub(super) sidebar_filter_button: Rect,
     pub(super) endpoint_agents: Vec<(Rect, ClientEndpointId, String)>,
@@ -134,6 +136,9 @@ pub(super) struct ShellHitMap {
     pub(super) folder_choice_rows: Vec<(Rect, usize)>,
     /// Heads of the priority view's groups; a click folds one.
     pub(super) agent_groups: Vec<(Rect, super::folders::GroupHead)>,
+    /// Heads of the groups of the views by labels, by their key in
+    /// `SidebarFolders::collapsed_groups`; a click folds one.
+    pub(super) direction_groups: Vec<(Rect, String)>,
     pub(super) folder_picker_popup: Rect,
     pub(super) help_popup: Rect,
     pub(super) help_scrollbar: Rect,
@@ -744,7 +749,8 @@ pub(super) enum ClientContextMenuTarget {
     SidebarSection {
         section: super::folders::FolderSection,
         filtered: bool,
-        agents_by_priority: bool,
+        /// The view "Show …" switches the agents list to.
+        next_agent_view: crate::config::AgentPanelSortConfig,
         /// The server closes tabs Claude sessions left behind.
         sweep: bool,
         undo: bool,
@@ -1103,6 +1109,9 @@ pub(crate) struct ClientShellState {
     pub(super) sidebar_section_split: f32,
     pub(super) sidebar_section_split_manual: bool,
     pub(super) agent_panel_sort_manual: bool,
+    /// The spaces section folded to its header (only where the agents panel
+    /// stands above it, see `sidebar::agents_above_spaces`).
+    pub(super) spaces_collapsed: bool,
     pub(super) last_sidebar_divider_click: Option<std::time::Instant>,
     pub(super) chrome_drag: Option<ClientChromeDrag>,
     pub(super) workspace_press: Option<ClientWorkspacePress>,
@@ -1269,7 +1278,8 @@ impl ClientShellState {
             .filter(|split| split.is_finite())
             .map(|split| split.clamp(0.1, 0.9))
             .unwrap_or(0.5);
-        if let Some(sort) = preferences.agent_panel_sort {
+        let agent_view = preferences.agent_view();
+        if let Some(sort) = agent_view {
             config.agent_panel_sort = sort;
         }
         let mut remote_collapsed_groups = HashMap::<ClientEndpointId, HashSet<String>>::new();
@@ -1302,7 +1312,8 @@ impl ClientShellState {
             sidebar_width_manual: preferences.sidebar_width.is_some(),
             sidebar_section_split,
             sidebar_section_split_manual: preferences.sidebar_section_split.is_some(),
-            agent_panel_sort_manual: preferences.agent_panel_sort.is_some(),
+            agent_panel_sort_manual: agent_view.is_some(),
+            spaces_collapsed: preferences.spaces_collapsed.unwrap_or(false),
             last_sidebar_divider_click: None,
             chrome_drag: None,
             workspace_press: None,

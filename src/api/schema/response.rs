@@ -111,6 +111,20 @@ pub enum ResponseResult {
     AgentList {
         agents: Vec<AgentInfo>,
     },
+    /// The labels an agent session has now (fork: `agent.labels.set`).
+    AgentLabels {
+        session: String,
+        /// Omitted once cleared.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        labels: Option<super::agents::AgentLabels>,
+        /// The pane that runs the session now; omitted when none does.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pane_id: Option<String>,
+    },
+    /// Every agent session with labels (fork: `agent.labels.list`).
+    AgentLabelsList {
+        entries: Vec<super::agents::AgentLabelsEntry>,
+    },
     AgentView {
         active: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]

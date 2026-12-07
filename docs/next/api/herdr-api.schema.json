@@ -1228,6 +1228,60 @@
     },
     "request": {
       "$defs": {
+        "AgentLabelsSetParams": {
+          "description": "Sets the display labels of an agent session, replacing those it had, or\nclears them (fork).",
+          "properties": {
+            "clear": {
+              "description": "Removes the session's labels; no other label may be given.",
+              "type": "boolean"
+            },
+            "group": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "layer": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "lead": {
+              "type": "boolean"
+            },
+            "name": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pinned": {
+              "type": "boolean"
+            },
+            "role": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "session": {
+              "description": "An agent session id, whether a pane runs it now or not.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "target": {
+              "description": "An agent as `agent.get` takes it: the labels go to the session it\nruns now. Give this or `session`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
         "AgentPromptParams": {
           "properties": {
             "target": {
@@ -5475,6 +5529,38 @@
         {
           "properties": {
             "method": {
+              "const": "agent.labels.set",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/AgentLabelsSetParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "agent.labels.list",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/EmptyParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
               "const": "agent.view.set",
               "type": "string"
             },
@@ -6804,6 +6890,17 @@
             "interactive_ready": {
               "type": "boolean"
             },
+            "labels": {
+              "anyOf": [
+                {
+                  "$ref": "#/schemas/success_response/$defs/AgentLabels"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Display labels of the agent's session; omitted when it has none (fork)."
+            },
             "launch_pending": {
               "type": "boolean"
             },
@@ -6949,6 +7046,15 @@
                 "null"
               ]
             },
+            "stopped_at": {
+              "description": "When the agent ended the turn its last message closes, in Unix seconds:\nsince then it waits for the person.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
             "waiting_for_human": {
               "description": "The agent stopped on a message that asks the person something, and the\nquestion was not dismissed.",
               "type": "boolean"
@@ -6992,6 +7098,76 @@
               "type": "string"
             }
           ]
+        },
+        "AgentLabels": {
+          "description": "Display labels another program set on an agent's session (fork). Herdr\nonly shows them: the agents panel groups agents by `group` or `layer` and\nkeeps pinned ones above the list.",
+          "properties": {
+            "group": {
+              "description": "Where the agent files: up to four parts joined by \"/\", outermost first.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "layer": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "lead": {
+              "description": "First among the agents of its group in the same state.",
+              "type": "boolean"
+            },
+            "name": {
+              "description": "Shown in place of the agent's own name.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "pinned": {
+              "description": "Kept above the agents list.",
+              "type": "boolean"
+            },
+            "role": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "AgentLabelsEntry": {
+          "description": "The labels kept for one agent session.",
+          "properties": {
+            "labels": {
+              "$ref": "#/schemas/success_response/$defs/AgentLabels"
+            },
+            "pane_id": {
+              "description": "The pane that runs the session now; omitted when none does.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "session": {
+              "type": "string"
+            },
+            "updated_at": {
+              "description": "When they were last set, in Unix seconds.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "session",
+            "labels",
+            "updated_at"
+          ],
+          "type": "object"
         },
         "AgentManifestInfo": {
           "properties": {
@@ -9898,6 +10074,61 @@
               "required": [
                 "type",
                 "agents"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "The labels an agent session has now (fork: `agent.labels.set`).",
+              "properties": {
+                "labels": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/schemas/success_response/$defs/AgentLabels"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "Omitted once cleared."
+                },
+                "pane_id": {
+                  "description": "The pane that runs the session now; omitted when none does.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "session": {
+                  "type": "string"
+                },
+                "type": {
+                  "const": "agent_labels",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "session"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "Every agent session with labels (fork: `agent.labels.list`).",
+              "properties": {
+                "entries": {
+                  "items": {
+                    "$ref": "#/schemas/success_response/$defs/AgentLabelsEntry"
+                  },
+                  "type": "array"
+                },
+                "type": {
+                  "const": "agent_labels_list",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "entries"
               ],
               "type": "object"
             },

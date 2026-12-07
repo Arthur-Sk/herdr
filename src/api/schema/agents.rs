@@ -206,6 +206,71 @@ cli_params! {
     }
 }
 
+/// Display labels another program set on an agent's session (fork). Herdr
+/// only shows them: the agents panel groups agents by `group` or `layer` and
+/// keeps pinned ones above the list.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AgentLabels {
+    /// Shown in place of the agent's own name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Where the agent files: up to four parts joined by "/", outermost first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub layer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    /// First among the agents of its group in the same state.
+    #[serde(default, skip_serializing_if = "super::is_false")]
+    pub lead: bool,
+    /// Kept above the agents list.
+    #[serde(default, skip_serializing_if = "super::is_false")]
+    pub pinned: bool,
+}
+
+cli_params! {
+    /// Sets the display labels of an agent session, replacing those it had, or
+    /// clears them (fork).
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+    pub struct AgentLabelsSetParams => AgentLabelsSetProjection {
+        /// An agent as `agent.get` takes it: the labels go to the session it
+        /// runs now. Give this or `session`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub target: Option<String> => Field::new(None).input(bindings::optional_target()),
+        /// An agent session id, whether a pane runs it now or not.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub session: Option<String> => Field::new(None).input(bindings::label_text("agent-session", "ID", "Agent session id, whether a pane runs it now or not")),
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub name: Option<String> => Field::new(None).input(bindings::label_text("name", "TEXT", "Name shown in place of the agent's own")),
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub group: Option<String> => Field::new(None).input(bindings::label_text("group", "PATH", "Group to file under, outermost first: stream/substream")),
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub layer: Option<String> => Field::new(None).input(bindings::label_text("layer", "LAYER", "Layer for the by-layer view")),
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub role: Option<String> => Field::new(None).input(bindings::label_text("role", "ROLE", "Role shown on the row")),
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        pub lead: bool => Field::new(false).input(bindings::label_flag("lead", "First among its group's agents in the same state")),
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        pub pinned: bool => Field::new(false).input(bindings::label_flag("pin", "Keep above the agents list")),
+        /// Removes the session's labels; no other label may be given.
+        #[serde(default, skip_serializing_if = "super::is_false")]
+        pub clear: bool => Field::new(false).input(bindings::label_flag("clear", "Remove the session's labels")),
+    }
+}
+
+/// The labels kept for one agent session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AgentLabelsEntry {
+    pub session: String,
+    pub labels: AgentLabels,
+    /// When they were last set, in Unix seconds.
+    pub updated_at: u64,
+    /// The pane that runs the session now; omitted when none does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pane_id: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AgentInfo {
     pub terminal_id: String,
@@ -254,6 +319,9 @@ pub struct AgentInfo {
     /// The pane's TODO mark; omitted when it has none (fork).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub todo: Option<PaneTodoInfo>,
+    /// Display labels of the agent's session; omitted when it has none (fork).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub labels: Option<AgentLabels>,
     pub revision: u64,
 }
 
@@ -280,6 +348,10 @@ pub struct AgentInsightInfo {
     /// The argv that resumes the session under its login.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume_argv: Option<Vec<String>>,
+    /// When the agent ended the turn its last message closes, in Unix seconds:
+    /// since then it waits for the person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped_at: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
