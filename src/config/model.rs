@@ -1005,6 +1005,9 @@ pub struct UiConfig {
     /// Agent sidebar ordering. Saved values are "spaces", "priority", "directions" or
     /// "layers". Default: "spaces".
     pub agent_panel_sort: AgentPanelSortConfig,
+    /// Put the agents panel above the spaces in the "directions" and "layers"
+    /// views. Default: false.
+    pub agents_above_spaces: bool,
     /// Retired setting that Herdr wrote before the workspace filter was removed.
     #[serde(rename = "agent_panel_scope")]
     _legacy_agent_panel_scope: Option<LegacyAgentPanelScopeConfig>,
@@ -1237,6 +1240,7 @@ impl Default for UiConfig {
             tab_bar_right_separator: " ".into(),
             window_title: super::window_title::default_window_title(),
             agent_panel_sort: AgentPanelSortConfig::Spaces,
+            agents_above_spaces: false,
             _legacy_agent_panel_scope: None,
             status_indicators: StatusIndicatorStyle::Dots,
             sidebar: SidebarConfig::default(),
@@ -1495,6 +1499,13 @@ agent_panel_scope = "current"
                 toml::from_str(&format!("[ui]\nagent_panel_sort = \"{value}\"\n")).unwrap();
             assert_eq!(config.ui.agent_panel_sort, sort);
         }
+    }
+
+    #[test]
+    fn agents_above_spaces_defaults_off() {
+        assert!(!Config::default().ui.agents_above_spaces);
+        let config: Config = toml::from_str("[ui]\nagents_above_spaces = true\n").unwrap();
+        assert!(config.ui.agents_above_spaces);
     }
 
     #[test]

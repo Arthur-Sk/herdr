@@ -341,6 +341,10 @@ const DEFAULT_CONFIG: &str = r##"# herdr configuration
 # "layers" (by their layer label). "workspaces" is accepted as an alias for "spaces".
 # agent_panel_sort = "spaces"
 
+# In the "directions" and "layers" views, put the agents panel above the spaces,
+# which then fold to their header. By default the spaces stay on top.
+# agents_above_spaces = false
+
 # Agent status indicators: "dots" preserves the compact color marks; "symbols" uses
 # distinct static glyphs for blocked, working, done, idle, and unknown states.
 # status_indicators = "dots"

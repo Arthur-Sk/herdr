@@ -219,9 +219,11 @@ pub(crate) fn render_collapsed_sidebar(
 }
 
 /// Whether the agents panel stands above the spaces, which fold to their
-/// header: in the views by labels. The one switch for that order.
+/// header: in the views by labels, when `ui.agents_above_spaces` asks for it.
+/// The one switch for that order.
 pub(in crate::client::shell) fn agents_above_spaces(config: &ClientShellConfig) -> bool {
-    super::super::agent_directions::groups_by_labels(config.agent_panel_sort)
+    config.agents_above_spaces
+        && super::super::agent_directions::groups_by_labels(config.agent_panel_sort)
 }
 
 /// The spaces' share of the sidebar below the agents until the divider is

@@ -1044,13 +1044,19 @@
           "key": "ui.agent_panel_sort",
           "type": "enum",
           "default": "\"spaces\"",
-          "description": "Agent sidebar ordering. Saved values are \"spaces\", \"priority\", \"directions\" or \"layers\"; \"workspaces\" is accepted as an alias for \"spaces\". \"directions\" groups agents by the group label set with `herdr agent label`, \"layers\" by their layer label; both put the agents panel above the spaces.",
+          "description": "Agent sidebar ordering. Saved values are \"spaces\", \"priority\", \"directions\" or \"layers\"; \"workspaces\" is accepted as an alias for \"spaces\". \"directions\" groups agents by the group label set with `herdr agent label`, \"layers\" by their layer label; `ui.agents_above_spaces` puts the agents panel above the spaces in both.",
           "values": [
             "spaces",
             "priority",
             "directions",
             "layers"
           ]
+        },
+        {
+          "key": "ui.agents_above_spaces",
+          "type": "boolean",
+          "default": "false",
+          "description": "In the \"directions\" and \"layers\" views, put the agents panel above the spaces, which then fold to their header. By default the spaces stay on top."
         },
         {
           "key": "ui.status_indicators",

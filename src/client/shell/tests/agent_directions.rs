@@ -98,45 +98,53 @@ fn state_with(
     state
 }
 
-fn directions_state() -> ClientShellState {
+fn directions_config() -> ClientShellConfig {
     let mut config = ClientShellConfig::from_config(&Config::default());
     config.agent_panel_sort = AgentPanelSortConfig::Directions;
-    state_with(
-        vec![
-            labelled(
-                "w1",
-                AgentStatus::Working,
-                &[("group", "thex"), ("name", "coder")],
-            ),
-            labelled(
-                "w2",
-                AgentStatus::Idle,
-                &[
-                    ("group", "thex"),
-                    ("name", "thex-head"),
-                    ("role", "lead"),
-                    ("lead", "1"),
-                ],
-            ),
-            labelled(
-                "w3",
-                AgentStatus::Blocked,
-                &[("group", "ops/daily"), ("name", "daily")],
-            ),
-            labelled(
-                "w4",
-                AgentStatus::Idle,
-                &[
-                    ("group", "ops"),
-                    ("name", "Head"),
-                    ("role", "head"),
-                    ("pin", "1"),
-                ],
-            ),
-            labelled("w5", AgentStatus::Idle, &[]),
-        ],
-        config,
-    )
+    config
+}
+
+/// The directions view with the agents panel above the spaces.
+fn directions_state() -> ClientShellState {
+    let mut config = directions_config();
+    config.agents_above_spaces = true;
+    state_with(direction_agents(), config)
+}
+
+fn direction_agents() -> Vec<crate::protocol::ClientShellAgent> {
+    vec![
+        labelled(
+            "w1",
+            AgentStatus::Working,
+            &[("group", "thex"), ("name", "coder")],
+        ),
+        labelled(
+            "w2",
+            AgentStatus::Idle,
+            &[
+                ("group", "thex"),
+                ("name", "thex-head"),
+                ("role", "lead"),
+                ("lead", "1"),
+            ],
+        ),
+        labelled(
+            "w3",
+            AgentStatus::Blocked,
+            &[("group", "ops/daily"), ("name", "daily")],
+        ),
+        labelled(
+            "w4",
+            AgentStatus::Idle,
+            &[
+                ("group", "ops"),
+                ("name", "Head"),
+                ("role", "head"),
+                ("pin", "1"),
+            ],
+        ),
+        labelled("w5", AgentStatus::Idle, &[]),
+    ]
 }
 
 /// The sidebar's lines, right ends trimmed.
@@ -311,8 +319,12 @@ fn label_views_and_folded_spaces_survive_a_restart_and_an_older_build() {
         std::process::id()
     ));
     let _ = std::fs::remove_file(&path);
-    let config =
-        || ClientShellConfig::from_config(&Config::default()).with_preferences_path(path.clone());
+    let config = || {
+        let mut config =
+            ClientShellConfig::from_config(&Config::default()).with_preferences_path(path.clone());
+        config.agents_above_spaces = true;
+        config
+    };
     let mut state = state_with(
         vec![
             labelled("w1", AgentStatus::Idle, &[("group", "thex")]),
@@ -397,4 +409,27 @@ fn dragging_the_divider_below_the_agents_sizes_and_opens_the_spaces() {
     );
     sidebar_lines(&mut state);
     assert_eq!(state.hits.sidebar_section_divider.y, target);
+}
+
+#[test]
+fn by_default_the_directions_view_keeps_the_spaces_on_top() {
+    let mut state = state_with(direction_agents(), directions_config());
+    let lines = sidebar_lines(&mut state);
+    let text = lines.join("\n");
+
+    assert!(lines[0].contains("spaces"), "{text}");
+    assert!(!text.contains("▾ spaces"), "{text}");
+    assert_eq!(state.hits.spaces_fold_toggle, Rect::default());
+    let agents = lines
+        .iter()
+        .position(|line| line.starts_with(" agents") && line.ends_with("directions"))
+        .unwrap_or_else(|| panic!("agents title in\n{text}"));
+    assert!(line_of(&lines, "space-w1") < agents, "{text}");
+    assert!(
+        (state.hits.sidebar_section_divider.y as usize) < agents,
+        "{text}"
+    );
+    // The view by labels itself is unchanged: the pinned head, then groups.
+    assert!(lines[agents + 2].contains("Head"), "{text}");
+    assert!(agents + 2 < line_of(&lines, "▾ ops"), "{text}");
 }
