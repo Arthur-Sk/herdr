@@ -8148,7 +8148,8 @@ fn a_session_report_from_outside_the_pane_foreground_job_is_refused() {
 }
 
 /// The Claude hook reports its transcript with the session; the server reads
-/// it and the agent's row learns that its last message asks the person.
+/// it, and the agent's row learns that its last turn waits for the person once
+/// the session's waiting record says so. A question mark alone asks nothing.
 #[test]
 fn claude_session_report_brings_the_transcript_question_to_the_row() {
     let (writer, _control_rx, _render_rx) = test_client_writer();
@@ -8192,16 +8193,39 @@ fn claude_session_report_brings_the_transcript_question_to_the_row() {
         }),
     );
 
+    let waiting_dir =
+        std::env::temp_dir().join(format!("herdr-waiting-{}-{}", std::process::id(), line!()));
+    std::fs::create_dir_all(&waiting_dir).unwrap();
+    server.app.agent_insight.waiting_dir = waiting_dir.clone();
+    let tokens = |server: &HeadlessServer| {
+        server
+            .app
+            .agent_insight_tokens(&server.app.state.terminals[&terminal_id], "[]")
+            .into_iter()
+            .collect::<std::collections::HashMap<_, _>>()
+    };
+
     assert!(server.app.agent_insight_deadline().is_some());
+    let start = Instant::now();
     assert!(server
         .app
-        .refresh_agent_insights(Instant::now() + Duration::from_secs(1)));
-    let tokens = server
+        .refresh_agent_insights(start + Duration::from_secs(1)));
+    let without_record = tokens(&server);
+    std::fs::write(
+        waiting_dir.join("session-q.json"),
+        r#"{"ts":"2026-12-07T15:55:26Z","session_id":"session-q","waiting":true}"#,
+    )
+    .unwrap();
+    assert!(server
         .app
-        .agent_insight_tokens(&server.app.state.terminals[&terminal_id], "[]")
-        .into_iter()
-        .collect::<std::collections::HashMap<_, _>>();
+        .refresh_agent_insights(start + Duration::from_secs(4)));
+    let tokens = tokens(&server);
     std::fs::remove_file(&transcript).ok();
+    std::fs::remove_dir_all(&waiting_dir).ok();
+    assert!(
+        !without_record.contains_key(crate::agent_insight::QUESTION_TOKEN),
+        "{without_record:?}"
+    );
     assert!(
         tokens.contains_key(crate::agent_insight::QUESTION_TOKEN),
         "{tokens:?}"
@@ -8284,10 +8308,20 @@ fn claude_insight_and_todo_are_read_through_the_agent_api() {
             agent_pid: None,
         }),
     );
+    let waiting_dir =
+        std::env::temp_dir().join(format!("herdr-waiting-{}-{}", std::process::id(), line!()));
+    std::fs::create_dir_all(&waiting_dir).unwrap();
+    std::fs::write(
+        waiting_dir.join("session-api.json"),
+        r#"{"ts":"2026-12-07T15:55:26Z","session_id":"session-api","waiting":true}"#,
+    )
+    .unwrap();
+    server.app.agent_insight.waiting_dir = waiting_dir.clone();
     assert!(server
         .app
         .refresh_agent_insights(Instant::now() + Duration::from_secs(1)));
     std::fs::remove_file(&transcript).ok();
+    std::fs::remove_dir_all(&waiting_dir).ok();
     let remind_at = 4_102_444_800;
     api_result(
         &mut server,

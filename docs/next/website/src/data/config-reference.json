@@ -1449,6 +1449,12 @@
           "type": "integer",
           "default": "100",
           "description": "Milliseconds between automatic agent restores after a server restart. The first agent starts without this delay; 0 disables spacing. Does not delay manual launches or explicit terminal attaches. Restart the server to apply."
+        },
+        {
+          "key": "session.agent_waiting_dir",
+          "type": "string",
+          "default": "\"~/agents/waiting\"",
+          "description": "Directory where a Claude Code Stop hook writes one record per session (`<session id>.json` with `waiting` and `ts`). A Claude agent asks the person only while its record, written no earlier than its last message, says it waits; without a record it asks nothing."
         }
       ]
     },

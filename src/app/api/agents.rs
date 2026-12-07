@@ -980,13 +980,16 @@ mod tests {
                 last_message: Some(crate::agent_insight::LastMessage {
                     uuid: "a1".into(),
                     excerpt: "Merge now?".into(),
-                    asks,
                     at: None,
                 }),
                 context_tokens: Some(1_000),
                 model: Some("claude-opus-5-5".into()),
                 limit,
             },
+            waiting: Some(crate::agent_insight::WaitingRecord {
+                at: 0,
+                waiting: asks,
+            }),
             ..Default::default()
         }
     }

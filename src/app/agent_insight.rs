@@ -23,9 +23,24 @@ const LOGINS_REREAD: Duration = Duration::from_secs(60);
 #[derive(Debug, Default)]
 pub(crate) struct AgentInsightTimers {
     pub(crate) next_refresh: Option<Instant>,
+    /// Where each Claude session's waiting record lives (`<session id>.json`).
+    pub(crate) waiting_dir: PathBuf,
     last_reread: Option<Instant>,
     logins: Vec<String>,
     logins_read_at: Option<Instant>,
+}
+
+impl AgentInsightTimers {
+    pub(crate) fn new(waiting_dir: PathBuf) -> Self {
+        Self {
+            waiting_dir,
+            ..Self::default()
+        }
+    }
+}
+
+pub(crate) fn waiting_dir_from_config(config: &crate::config::Config) -> PathBuf {
+    crate::worktree::expand_tilde_path(&config.session.agent_waiting_dir)
 }
 
 impl App {
@@ -129,6 +144,7 @@ impl App {
             changed |= refresh_terminal(
                 &mut terminal.insight,
                 &home,
+                &self.agent_insight.waiting_dir,
                 &session_id,
                 working,
                 now,
@@ -318,6 +334,7 @@ pub(crate) fn agent_insight_info(
 fn refresh_terminal(
     state: &mut AgentInsightState,
     home: &Path,
+    waiting_dir: &Path,
     session_id: &str,
     working: bool,
     now: Instant,
@@ -346,12 +363,7 @@ fn refresh_terminal(
         state.stamp = None;
     }
     if let Some(path) = state.transcript_path.clone() {
-        let stamp = std::fs::metadata(&path).ok().map(|metadata| {
-            (
-                metadata.len(),
-                metadata.modified().unwrap_or(std::time::UNIX_EPOCH),
-            )
-        });
+        let stamp = file_stamp(&path);
         let due = stamp != state.stamp
             && (!working
                 || state
@@ -367,6 +379,15 @@ fn refresh_terminal(
                     changed = true;
                 }
             }
+        }
+    }
+    let waiting_stamp = file_stamp(&waiting_dir.join(format!("{session_id}.json")));
+    if waiting_stamp != state.waiting_stamp {
+        state.waiting_stamp = waiting_stamp;
+        let waiting = crate::agent_insight::read_waiting(waiting_dir, session_id);
+        if waiting != state.waiting {
+            state.waiting = waiting;
+            changed = true;
         }
     }
     if state
@@ -390,4 +411,14 @@ fn refresh_terminal(
         changed = true;
     }
     changed
+}
+
+/// Size and modification time of a file, to tell when it changed.
+fn file_stamp(path: &Path) -> Option<(u64, std::time::SystemTime)> {
+    std::fs::metadata(path).ok().map(|metadata| {
+        (
+            metadata.len(),
+            metadata.modified().unwrap_or(std::time::UNIX_EPOCH),
+        )
+    })
 }

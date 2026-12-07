@@ -1,9 +1,9 @@
-//! What a Claude agent's own transcript says about where it stopped: whether
-//! its last message asks the person something, how full its context is, which
-//! model answered, and a usage limit it ran into. The server reads the tail of
-//! the session's JSONL transcript and hands the result to the TUI as reserved
-//! agent tokens, so the frozen client-shell codec is unchanged, and to API
-//! clients as `AgentInfo.insight`.
+//! What a Claude agent's own transcript says about where it stopped: its last
+//! message, how full its context is, which model answered, and a usage limit
+//! it ran into. Whether that turn waits for the person comes from the session's
+//! waiting record, which a Claude Code Stop hook writes. The server reads both
+//! and hands the result to the TUI as reserved agent tokens, so the frozen
+//! client-shell codec is unchanged, and to API clients as `AgentInfo.insight`.
 //!
 //! Also here: the Claude logins this machine has (`~/.claude` and every
 //! `~/.claude-<id>` with credentials, run as `claude` / `claude-<id>`) and what
@@ -12,7 +12,8 @@
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-/// "1" when the agent's last message asks the person something.
+/// "1" when the session's waiting record says its last turn waits for the
+/// person.
 pub(crate) const QUESTION_TOKEN: &str = "herdr.question";
 /// The end of the agent's last message, for the sidebar's hover card.
 pub(crate) const EXCERPT_TOKEN: &str = "herdr.excerpt";
@@ -72,9 +73,39 @@ pub(crate) struct LastMessage {
     /// The transcript entry's uuid, so a dismissed question stays dismissed.
     pub(crate) uuid: String,
     pub(crate) excerpt: String,
-    pub(crate) asks: bool,
     /// When the message was written, in Unix seconds.
     pub(crate) at: Option<u64>,
+}
+
+/// What the Stop hook recorded when the session last ended a turn
+/// (`<waiting dir>/<session id>.json`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct WaitingRecord {
+    /// When the turn ended, in Unix seconds.
+    pub(crate) at: u64,
+    /// The turn ended waiting for the person.
+    pub(crate) waiting: bool,
+}
+
+/// The waiting record of `session_id` in `dir`. None without a readable one,
+/// or for a session id that is no plain file name.
+pub(crate) fn read_waiting(dir: &Path, session_id: &str) -> Option<WaitingRecord> {
+    let plain = !session_id.is_empty()
+        && session_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if !plain {
+        return None;
+    }
+    let text = std::fs::read_to_string(dir.join(format!("{session_id}.json"))).ok()?;
+    let value = serde_json::from_str::<serde_json::Value>(&text).ok()?;
+    Some(WaitingRecord {
+        at: value
+            .get("ts")
+            .and_then(serde_json::Value::as_str)
+            .and_then(parse_iso_timestamp)?,
+        waiting: value.get("waiting")?.as_bool()?,
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -213,7 +244,6 @@ pub(crate) fn parse_transcript_tail(
                                 .unwrap_or_default()
                                 .to_owned(),
                             excerpt: excerpt(&text),
-                            asks: asks_person(&text),
                             at: entry
                                 .get("timestamp")
                                 .and_then(serde_json::Value::as_str)
@@ -387,59 +417,6 @@ fn line_offsets(text: &str) -> impl Iterator<Item = (usize, &str)> {
         offset += line.len() + 1;
         (at, line)
     })
-}
-
-/// Whether a message ends by asking the person: a question mark in its last
-/// paragraph outside quotes, code and links, or, in its last three, a
-/// recommendation between options or words that wait for an answer — unless
-/// they say nothing waits, or ask the person to do a thing themselves. Checked against a week of real turns (22k turn
-/// ends): it caught the message before 743 of 770 one-letter answers ("а",
-/// "1 - б"), and of 60 flagged messages drawn at random about nine in ten
-/// waited on the person; most of the rest were reports that still recalled an
-/// earlier open question.
-pub(crate) fn asks_person(text: &str) -> bool {
-    static ASKS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(
-            r"(?i)рекомендаци[яи]\b|рекомендую|жду (?:тво|ваш|от )|ждёт (?:тво|ваш)|(?:ваш|твой|твоего|вашего) (?:ответ|решени)|скажите|скажи[,:]|подтверди(?:те|шь)?\b|решени[ея] за (?:тобой|вами)|нужн[оы] (?:от тебя|от вас|ваш|тво)|нужно «|какой (?:вариант|берём|выбира)|что (?:делаем|выбираешь|выбираете)|\b(?:should i|do you want|would you like|let me know|which (?:option|one)|i recommend|waiting for your)\b",
-        )
-        .expect("question pattern")
-    });
-    // "Nothing waits for your decision now."
-    static NOTHING_WAITS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(
-            r"(?i)ничего не ждёт|не ждёт (?:тво|ваш)|ответ (?:ему |тебе |вам )?не нужен|(?:от тебя|от вас) (?:сейчас )?ничего не нужно|вопросов (?:к тебе |к вам )?нет",
-        )
-        .expect("nothing-waits pattern")
-    });
-    // "If you want another order, say so": an offer, not a question. "Your
-    // action is needed: close !1041": a thing to do, not an answer awaited.
-    static CONDITIONAL: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(
-            r"(?i)(?:если|когда)[^.!?\n]{0,80}(?:скажи|скажите|напиши)|нужн[оы] (?:от (?:тебя|вас) )?(?:тво\S* |ваш\S* )?действи",
-        )
-        .expect("conditional pattern")
-    });
-    // A question mark inside these is not the message's own.
-    static QUOTED: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r#"«[^»]*»|"[^"]*"|“[^”]*”|`[^`]*`|https?://\S+"#)
-            .expect("quoted pattern")
-    });
-    let paragraphs = paragraphs(text);
-    let Some(last) = paragraphs.last() else {
-        return false;
-    };
-    let tail = &paragraphs[paragraphs.len().saturating_sub(3)..];
-    if tail
-        .iter()
-        .any(|paragraph| NOTHING_WAITS.is_match(paragraph))
-    {
-        return false;
-    }
-    if QUOTED.replace_all(last, "").contains('?') {
-        return true;
-    }
-    tail.iter()
-        .any(|paragraph| ASKS.is_match(&CONDITIONAL.replace_all(paragraph, "")))
 }
 
 /// The end of a message for the hover card: whole last paragraphs that fit,
@@ -841,6 +818,10 @@ pub(crate) struct AgentInsightState {
     pub(crate) insight: TranscriptInsight,
     pub(crate) usage: Option<UsageRecord>,
     pub(crate) usage_read_at: Option<std::time::Instant>,
+    /// The session's waiting record, and its file's size and modification
+    /// time when last read.
+    pub(crate) waiting: Option<WaitingRecord>,
+    pub(crate) waiting_stamp: Option<(u64, std::time::SystemTime)>,
     /// The uuid of a question the person chose not to answer.
     pub(crate) dismissed_question: Option<String>,
     /// What to send once the current limit lifts.
@@ -848,12 +829,14 @@ pub(crate) struct AgentInsightState {
 }
 
 impl AgentInsightState {
-    /// The question to show: the last message asks and was not dismissed.
+    /// The question to show: a waiting record written no earlier than the
+    /// last message says the turn waits, and the person did not dismiss it.
     pub(crate) fn open_question(&self) -> Option<&LastMessage> {
+        let record = self.waiting.filter(|record| record.waiting)?;
         self.insight
             .last_message
             .as_ref()
-            .filter(|message| message.asks)
+            .filter(|message| message.at.is_none_or(|at| record.at >= at))
             .filter(|message| self.dismissed_question.as_deref() != Some(message.uuid.as_str()))
     }
 }
@@ -900,7 +883,7 @@ mod tests {
     }
 
     #[test]
-    fn a_reply_ending_in_a_question_asks_the_person() {
+    fn the_reply_that_ends_a_turn_is_the_last_message() {
         let insight = tail(&[
             prompt("сделай"),
             reply(
@@ -912,7 +895,6 @@ mod tests {
             line(serde_json::json!({"type": "cost-state"})),
         ]);
         let message = insight.last_message.expect("last message");
-        assert!(message.asks);
         assert_eq!(message.uuid, "u1");
         assert_eq!(
             message.excerpt,
@@ -921,42 +903,6 @@ mod tests {
         assert_eq!(insight.context_tokens, Some(6010));
         assert_eq!(insight.model.as_deref(), Some("claude-opus-5-5"));
         assert_eq!(insight.limit, None);
-    }
-
-    #[test]
-    fn a_recommendation_without_a_question_mark_still_asks() {
-        assert!(asks_person(
-            "Разбор выше.\n\n**Рекомендация:** A. Это обратимо одной командой."
-        ));
-        assert!(asks_person(
-            "Пункт 3 (#1825) ждёт твоего ответа.\n\nЗа !1920 слежу."
-        ));
-        assert!(!asks_person(
-            "!1915 влит. Main после !1918 зелёный, смотрю, что упало."
-        ));
-        assert!(!asks_person("Готово? Да.\n\nВсё влито, CI зелёный."));
-        assert!(asks_person("Скажите A или B. Пока продолжаю пункты."));
-        assert!(asks_person("Если подтвердишь, вливаю пачку одним заходом."));
-    }
-
-    /// Reports the first version of the rule took for questions, found in a
-    /// sample of real turns.
-    #[test]
-    fn reports_that_ask_nothing_are_not_questions() {
-        for report in [
-            "Подтвердилось: пайплайн main завершился успешно. Жду остальные фоновые задачи.",
-            "Флоту отдам, когда скажешь.\n\nТвоего решения сейчас ничего не ждёт.",
-            "На вашей странице исправил описание: вопрос «Покинуть сайт?» работает только на компьютере.",
-            "Порядок: #203 → #204. Если хотите другой порядок — скажите.",
-            "С правами ассистента приду к тебе с одним вопросом и рекомендацией, когда будут факты.",
-            "Ответ ему не нужен. Я жду своё фоновое наблюдение.",
-            "Пример запроса: `GET /api/items?page=2` отдаёт вторую страницу.",
-            "Main снова зелёный.\n\n**Нужно твоё действие:** закрыть **!1041**. Закрывать MR — \
-             твоё решение, поэтому я только оставил в нём заметку.\n\nФлот сейчас работает над \
-             !1042.\n\n!1039 и !1035 ведут другие сессии.",
-        ] {
-            assert!(!asks_person(report), "{report}");
-        }
     }
 
     #[test]
@@ -977,7 +923,6 @@ mod tests {
         ]);
         let message = insight.last_message.expect("last message");
         assert_eq!(message.uuid, "u2");
-        assert!(!message.asks);
     }
 
     #[test]
@@ -1214,6 +1159,71 @@ mod tests {
             hit("API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)"),
             None
         );
+    }
+
+    fn waiting_state(waiting: Option<WaitingRecord>) -> AgentInsightState {
+        AgentInsightState {
+            session_id: Some("s1".into()),
+            insight: TranscriptInsight {
+                last_message: Some(LastMessage {
+                    uuid: "a1".into(),
+                    excerpt: "Готово. Какой берём?".into(),
+                    at: Some(1_000),
+                }),
+                ..TranscriptInsight::default()
+            },
+            waiting,
+            ..AgentInsightState::default()
+        }
+    }
+
+    /// Whether a turn waits for the person is the Stop hook's call; a
+    /// question mark in the text alone asks nothing.
+    #[test]
+    fn only_a_waiting_record_no_older_than_the_last_message_asks() {
+        let record = |at, waiting| Some(WaitingRecord { at, waiting });
+        assert!(waiting_state(None).open_question().is_none());
+        assert_eq!(
+            waiting_state(record(1_000, true))
+                .open_question()
+                .map(|message| message.uuid.as_str()),
+            Some("a1")
+        );
+        assert!(
+            waiting_state(record(999, true)).open_question().is_none(),
+            "a record of an earlier turn"
+        );
+        assert!(waiting_state(record(1_005, false))
+            .open_question()
+            .is_none());
+        let mut dismissed = waiting_state(record(1_005, true));
+        dismissed.dismissed_question = Some("a1".into());
+        assert!(dismissed.open_question().is_none());
+    }
+
+    #[test]
+    fn reads_waiting_records() {
+        let dir = TempHome::new("waiting");
+        std::fs::write(
+            dir.path().join("s1.json"),
+            r#"{"ts":"2026-12-07T15:55:26Z","session_id":"s1","login":"claude-cc","pane":"w7:p19","waiting":true,"excerpt":"Что нужно от тебя: …"}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("s2.json"),
+            r#"{"ts":"2026-12-07T15:55:26Z"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            read_waiting(dir.path(), "s1"),
+            Some(WaitingRecord {
+                at: parse_iso_timestamp("2026-12-07T15:55:26Z").unwrap(),
+                waiting: true,
+            })
+        );
+        assert_eq!(read_waiting(dir.path(), "s2"), None);
+        assert_eq!(read_waiting(dir.path(), "missing"), None);
+        assert_eq!(read_waiting(dir.path(), "../waiting/s1"), None);
     }
 
     #[test]

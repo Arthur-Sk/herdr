@@ -669,7 +669,9 @@ impl App {
             loaded_host_cursor: config.ui.host_cursor,
             agent_metadata_deadline: None,
             todo_reminder_due: None,
-            agent_insight: Default::default(),
+            agent_insight: agent_insight::AgentInsightTimers::new(
+                agent_insight::waiting_dir_from_config(config),
+            ),
             pending_agent_resume_deadline: None,
             pending_host_appearance_deadline: None,
             pane_host_appearance: None,
@@ -953,6 +955,9 @@ impl App {
             }
         }
 
+        if !invalid_section("session") {
+            self.agent_insight.waiting_dir = agent_insight::waiting_dir_from_config(config);
+        }
         if !invalid_section("session")
             && Duration::from_millis(config.session.startup_per_agent_delay_ms.into())
                 != self.startup_per_agent_delay

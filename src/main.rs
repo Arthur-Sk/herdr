@@ -409,6 +409,10 @@ const DEFAULT_CONFIG: &str = r##"# herdr configuration
 # resume_agents_on_restore = true
 # Milliseconds between automatic agent restores; 0 starts them without spacing.
 # startup_per_agent_delay_ms = 100
+# Where a Claude Code Stop hook writes one record per session
+# (<session id>.json with "waiting" and "ts"); a Claude agent asks you only
+# while its record says it waits.
+# agent_waiting_dir = "~/agents/waiting"
 
 [remote]
 # Whether herdr manages the ssh config used for `herdr --remote`.

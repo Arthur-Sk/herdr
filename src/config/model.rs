@@ -274,6 +274,10 @@ pub struct SessionConfig {
     pub resume_agents_on_restore: bool,
     /// Milliseconds between automatic agent restores. Zero disables spacing.
     pub startup_per_agent_delay_ms: u32,
+    /// Directory of the records (`<session id>.json`) a Claude Code Stop hook
+    /// writes when a turn ends. A Claude agent asks the person only while its
+    /// record says it waits. Default: "~/agents/waiting".
+    pub agent_waiting_dir: String,
 }
 
 impl Default for SessionConfig {
@@ -281,6 +285,7 @@ impl Default for SessionConfig {
         Self {
             resume_agents_on_restore: true,
             startup_per_agent_delay_ms: 100,
+            agent_waiting_dir: "~/agents/waiting".to_owned(),
         }
     }
 }
@@ -1461,6 +1466,18 @@ startup_per_agent_delay_ms = 0
         let config: Config = toml::from_str(toml).unwrap();
         assert!(!config.session.resume_agents_on_restore);
         assert_eq!(config.session.startup_per_agent_delay_ms, 0);
+    }
+
+    #[test]
+    fn agent_waiting_dir_defaults_to_the_agents_kit_and_can_move() {
+        assert_eq!(
+            Config::default().session.agent_waiting_dir,
+            "~/agents/waiting"
+        );
+        let config: Config =
+            toml::from_str("[session]\nagent_waiting_dir = \"/srv/waiting\"\n").unwrap();
+        assert_eq!(config.session.agent_waiting_dir, "/srv/waiting");
+        assert!(config.session.resume_agents_on_restore);
     }
 
     #[test]

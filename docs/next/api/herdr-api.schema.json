@@ -7065,7 +7065,7 @@
               ]
             },
             "waiting_for_human": {
-              "description": "The agent stopped on a message that asks the person something, the\nquestion was not dismissed, and no limit holds the agent.",
+              "description": "The session's waiting record says the agent's last turn waits for the\nperson, the question was not dismissed, and no limit holds the agent.",
               "type": "boolean"
             }
           },
