@@ -272,6 +272,11 @@ mod tests {
             actual.remove("agent.reopen").as_deref(),
             Some("af7c56de7ad3e3b33c2ef8fe82f5775ab15bccaa3ac4ba3a70ac40d91f60a31e")
         );
+        // Fork-only method: pinning agents at the top of the sidebar.
+        assert_eq!(
+            actual.remove("agent.pin.set").as_deref(),
+            Some("8e3e9610ea5609ae8d32e25fce7e7ab05013e6f239508deeebd7096cf04ee5c6")
+        );
 
         assert_eq!(
             actual, expected,

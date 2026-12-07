@@ -106,7 +106,7 @@ Raw socket method names use dot notation:
 | Pane | `pane.split`, `pane.swap`, `pane.move`, `pane.zoom`, `pane.layout`, `pane.process_info`, `pane.neighbor`, `pane.edges`, `pane.focus_direction`, `pane.resize`, `pane.list`, `pane.current`, `pane.get`, `pane.rename`, `pane.send_text`, `pane.send_keys`, `pane.send_input`, `pane.read`, `pane.report_agent`, `pane.report_agent_session`, `pane.report_metadata`, `pane.clear_agent_authority`, `pane.release_agent`, `pane.close`, `pane.wait_for_output` |
 | Popup | `popup.close` |
 | Layout | `layout.export`, `layout.apply`, `layout.set_split_ratio` |
-| Agent | `agent.list`, `agent.get`, `agent.read`, `agent.explain`, `agent.send_keys`, `agent.prompt`, `agent.wait`, `agent.rename`, `agent.focus`, `agent.start`, `agent.view.set`, `agent.view.clear`, `agent.labels.set`, `agent.labels.list` |
+| Agent | `agent.list`, `agent.get`, `agent.read`, `agent.explain`, `agent.send_keys`, `agent.prompt`, `agent.wait`, `agent.rename`, `agent.focus`, `agent.start`, `agent.view.set`, `agent.view.clear`, `agent.labels.set`, `agent.labels.list`, `agent.pin.set` |
 | Events | `events.subscribe`, `events.wait` |
 | Integrations | `integration.install`, `integration.uninstall` |
 | Plugins | `plugin.link`, `plugin.list`, `plugin.unlink`, `plugin.enable`, `plugin.disable`, `plugin.action.list`, `plugin.action.invoke`, `plugin.log.list`, `plugin.pane.open`, `plugin.pane.focus`, `plugin.pane.close` |
@@ -478,10 +478,32 @@ sessions and drops the least recently set past that. `agent.list` and
 The TUI's agents panel groups agents by these labels in two views,
 `ui.agent_panel_sort = "directions"` (by `group`, as a tree) and `"layers"` (by
 `layer`), which the panel's view toggle also reaches once an agent carries the
-label. Pinned agents stand above the groups, one line each; a lead comes first
-among the agents of its group in the same state. With
-`ui.agents_above_spaces = true` these views put the agents panel above the
-spaces, which then fold to their header.
+label. A lead comes first among the agents of its group in the same state.
+With `ui.agents_above_spaces = true` these views put the agents panel above the
+spaces, which then fold to their header. An agent whose session is labelled
+`pinned` is the head: in every view it stands at the top of the sidebar, in
+bold and the accent colour, above the agents pinned with `agent.pin.set`.
+
+## Agent pins
+
+`agent.pin.set` pins an agent at the top of the sidebar, moves its pin or
+removes it. `target` is a live agent name or pane id. `pinned` defaults to
+true; `false` removes the pin. Pinned agents stand in the order they were
+pinned: a new pin goes last, pinning a pinned agent again keeps its place, and
+`move_by` moves the pin that many places, negative toward the top, stopping at
+either end. The pin is a mark on the agent's pane, independent of the TODO
+mark: it is saved with the session and survives restarts and live handoffs.
+The first start of a build with pins pins every pane marked TODO, once.
+
+```json
+{"id":"pin","method":"agent.pin.set","params":{"target":"w1:p2"}}
+{"id":"pin_up","method":"agent.pin.set","params":{"target":"w1:p2","move_by":-1}}
+{"id":"unpin","method":"agent.pin.set","params":{"target":"w1:p2","pinned":false}}
+```
+
+The response uses `type: "agent_pins"` with `pinned`, the pane ids of the
+pinned agents in order. `agent.get` and `agent.list` report `pinned: true` for a
+pinned agent.
 
 ## Plugin APIs
 

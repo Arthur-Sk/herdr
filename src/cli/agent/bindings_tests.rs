@@ -21,6 +21,7 @@ fn params(args: &[&str]) -> serde_json::Value {
         Operation::Prompt(params) => Method::AgentPrompt(params),
         Operation::Start(params) => Method::AgentStart(params),
         Operation::Label(params) => Method::AgentLabelsSet(params),
+        Operation::Pin(params) => Method::AgentPinSet(params),
         _ => panic!("expected API params"),
     };
     serde_json::to_value(Request {
@@ -243,4 +244,27 @@ fn agent_projection_clap_relations_and_help_before_transport() {
             leaf.get_name()
         );
     }
+}
+
+#[test]
+fn agent_projection_pins_moves_and_unpins() {
+    assert_eq!(
+        params(&["pin", "w1:p2"]),
+        serde_json::json!({"target":"w1:p2", "pinned":true})
+    );
+    assert_eq!(
+        params(&["pin", "w1:p2", "--up"]),
+        serde_json::json!({"target":"w1:p2", "pinned":true, "move_by":-1})
+    );
+    assert_eq!(
+        params(&["pin", "w1:p2", "--down"]),
+        serde_json::json!({"target":"w1:p2", "pinned":true, "move_by":1})
+    );
+    assert_eq!(
+        params(&["unpin", "w1:p2"]),
+        serde_json::json!({"target":"w1:p2", "pinned":false})
+    );
+    assert!(parse(&["pin", "w1:p2", "--up", "--down"]).is_err());
+    assert!(parse(&["unpin", "w1:p2", "--up"]).is_err());
+    assert!(parse(&["pin"]).is_err());
 }

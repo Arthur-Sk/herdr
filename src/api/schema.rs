@@ -86,6 +86,7 @@ operations::define_operations! {
     AgentRename(AgentRenameParams) => "agent.rename", true, false;
     AgentLabelsSet(AgentLabelsSetParams) => "agent.labels.set", true, false;
     AgentLabelsList(EmptyParams) => "agent.labels.list", false, false;
+    AgentPinSet(AgentPinSetParams) => "agent.pin.set", true, true;
     AgentViewSet(AgentViewSetParams) => "agent.view.set", true, false;
     AgentViewClear(AgentViewClearParams) => "agent.view.clear", true, false;
     AgentFocus(AgentTarget) => "agent.focus", true, false;

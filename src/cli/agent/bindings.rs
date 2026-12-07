@@ -1,12 +1,12 @@
 use clap::{ArgGroup, ArgMatches, Command};
 
 use crate::api::schema::agents::{
-    AgentLabelsSetProjection, AgentPromptProjection, AgentPromptWaitProjection,
+    AgentLabelsSetProjection, AgentPinProjection, AgentPromptProjection, AgentPromptWaitProjection,
     AgentReadProjection, AgentRenameProjection, AgentSendKeysProjection, AgentStartProjection,
-    AgentWaitProjection,
+    AgentUnpinProjection, AgentWaitProjection,
 };
 use crate::api::schema::{
-    AgentLabelsSetParams, AgentPromptParams, AgentReadParams, AgentRenameParams,
+    AgentLabelsSetParams, AgentPinSetParams, AgentPromptParams, AgentReadParams, AgentRenameParams,
     AgentSendKeysParams, AgentStartParams, AgentStatus, AgentTarget, AgentWaitParams, ReadFormat,
     ReadSource, READ_FORMATS, READ_SOURCES,
 };
@@ -56,6 +56,25 @@ pub(crate) fn label_text(
 
 pub(crate) fn label_flag(name: &'static str, help: &'static str) -> Input<bool> {
     crate::cli::projection::boolean(name, true).help(help)
+}
+
+/// Moves a pin one place toward the top.
+pub(crate) fn pin_up() -> Input<i32> {
+    Input::flag("up", |slot, _| {
+        *slot = -1;
+        Ok(())
+    })
+    .help("Move the pin one place up")
+    .configure(|arg| arg.conflicts_with("down"))
+}
+
+/// Moves a pin one place toward the bottom.
+pub(crate) fn pin_down() -> Input<i32> {
+    Input::flag("down", |slot, _| {
+        *slot = 1;
+        Ok(())
+    })
+    .help("Move the pin one place down")
 }
 
 pub(crate) fn text_position(
@@ -265,6 +284,7 @@ pub(crate) enum Operation {
     Rename(AgentRenameParams),
     Label(AgentLabelsSetParams),
     Labels,
+    Pin(AgentPinSetParams),
     Wait(AgentWaitParams),
     Prompt(AgentPromptParams),
     Start(AgentStartParams),
@@ -295,6 +315,10 @@ pub(crate) fn command() -> Command {
             .group(ArgGroup::new("label_session").args(["target", "agent-session"]).required(true))
             .after_help("The labels belong to the agent's session, not its pane: they survive a server restart and follow the session into another pane. Each call replaces every label the session had."))
         .subcommand(leaf("labels", Vec::new(), "List the display labels of every agent session that has some"))
+        .subcommand(leaf("pin", AgentPinProjection::arguments(), "Pin an agent at the top of the sidebar, or move its pin")
+            .override_usage("herdr agent pin <TARGET> [--up | --down]")
+            .after_help("Pinned agents stand in the order they were pinned, under the head, and leave their groups. The pin stays on the agent's pane, as a TODO mark does, and survives a server restart."))
+        .subcommand(leaf("unpin", AgentUnpinProjection::arguments(), "Unpin an agent"))
         .subcommand(leaf("wait", AgentWaitProjection::arguments(), "Wait until an agent reaches one of the requested states")
             .override_usage("herdr agent wait <TARGET> [OPTIONS]")
             .after_help("Without --until, matches idle, done, or blocked. Use --until unknown explicitly when needed. Without --timeout, waits indefinitely."))
@@ -328,6 +352,8 @@ pub(crate) fn from_matches(matches: &ArgMatches) -> Result<Operation, ParseError
         "rename" => Operation::Rename(AgentRenameProjection::from_matches(matches)?),
         "label" => Operation::Label(AgentLabelsSetProjection::from_matches(matches)?),
         "labels" => Operation::Labels,
+        "pin" => Operation::Pin(AgentPinProjection::from_matches(matches)?),
+        "unpin" => Operation::Pin(AgentUnpinProjection::from_matches(matches)?),
         "wait" => Operation::Wait(AgentWaitProjection::from_matches(matches)?),
         "prompt" => {
             let mut params = AgentPromptProjection::from_matches(matches)?;

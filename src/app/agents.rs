@@ -409,6 +409,7 @@ impl App {
             labels: terminal
                 .agent_session_key()
                 .and_then(|session| self.state.agent_labels.get(&session).cloned()),
+            pinned: terminal.pin.is_some(),
             revision: pane.revision,
         })
     }

@@ -199,6 +199,7 @@ mod tests {
             sidebar_section_split: Some(0.5),
             collapsed_space_keys: std::collections::HashSet::new(),
             agent_labels: Default::default(),
+            pins_from_todo: true,
         }
     }
 

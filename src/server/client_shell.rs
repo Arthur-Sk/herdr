@@ -3,13 +3,15 @@ use ratatui::layout::Rect;
 use crate::app;
 use crate::protocol::{self, FrameData};
 
-/// Carries a pane's TODO mark to the TUI as reserved agent tokens, which the
-/// frozen client-shell codec already transports.
+/// Carries a pane's TODO mark and pin to the TUI as reserved agent tokens,
+/// which the frozen client-shell codec already transports.
 fn push_todo_tokens(app: &app::App, pane_id: &str, tokens: &mut Vec<(String, String)>) {
     tokens.retain(|(key, _)| {
-        key != crate::pane_todo::TODO_TOKEN && key != crate::pane_todo::REMIND_AT_TOKEN
+        key != crate::pane_todo::TODO_TOKEN
+            && key != crate::pane_todo::REMIND_AT_TOKEN
+            && key != crate::agent_pin::PIN_TOKEN
     });
-    let Some(todo) = app
+    let Some(terminal) = app
         .parse_pane_id(pane_id)
         .and_then(|(workspace_index, pane_id)| {
             app.state
@@ -18,8 +20,16 @@ fn push_todo_tokens(app: &app::App, pane_id: &str, tokens: &mut Vec<(String, Str
                 .terminal_id(pane_id)
         })
         .and_then(|terminal_id| app.state.terminals.get(terminal_id))
-        .and_then(|terminal| terminal.todo)
     else {
+        return;
+    };
+    if let Some(pin) = terminal.pin {
+        tokens.push((
+            crate::agent_pin::PIN_TOKEN.to_owned(),
+            pin.order.to_string(),
+        ));
+    }
+    let Some(todo) = terminal.todo else {
         return;
     };
     tokens.push((crate::pane_todo::TODO_TOKEN.to_owned(), "1".to_owned()));

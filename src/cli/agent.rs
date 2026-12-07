@@ -58,6 +58,7 @@ pub(super) fn run_agent_command(args: &[String]) -> std::io::Result<i32> {
         Operation::Rename(params) => agent_rename(params),
         Operation::Label(params) => agent_label(params),
         Operation::Labels => agent_labels(),
+        Operation::Pin(params) => agent_pin(params),
         Operation::Wait(params) => agent_wait(params),
         Operation::Prompt(params) => agent_prompt(params),
         Operation::Start(params) => agent_start(params),
@@ -605,6 +606,13 @@ fn agent_labels() -> std::io::Result<i32> {
     super::print_response(&super::send_request(&Request {
         id: "cli:agent:labels".into(),
         method: Method::AgentLabelsList(EmptyParams::default()),
+    })?)
+}
+
+fn agent_pin(params: crate::api::schema::AgentPinSetParams) -> std::io::Result<i32> {
+    super::print_response(&super::send_request(&Request {
+        id: "cli:agent:pin".into(),
+        method: Method::AgentPinSet(params),
     })?)
 }
 

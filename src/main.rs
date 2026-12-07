@@ -13,6 +13,7 @@ const NESTED_HERDR_MESSAGES: [&str; 6] = [
 
 mod agent_insight;
 mod agent_labels;
+mod agent_pin;
 mod agent_resume;
 mod agent_view_eval;
 mod api;

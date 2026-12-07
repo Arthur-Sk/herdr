@@ -451,6 +451,7 @@ fn unavailable_restored_terminal(
     if let Some(pane) = pane {
         terminal.manual_label = pane.label.clone();
         terminal.todo = pane.todo.map(Into::into);
+        terminal.pin = pane.pin.map(Into::into);
         terminal.launch_argv = pane.launch_argv.clone();
         if let Some(session) = restored_terminal_agent_session(pane.agent_session.as_ref(), false) {
             terminal.set_persisted_agent_session(session);
@@ -535,6 +536,7 @@ fn restore_tab(
 
         let saved_label = saved_pane.and_then(|p| p.label.clone());
         let saved_todo = saved_pane.and_then(|p| p.todo).map(Into::into);
+        let saved_pin = saved_pane.and_then(|p| p.pin).map(Into::into);
         let saved_agent_name = saved_pane.and_then(|p| p.agent_name.clone());
         let saved_managed_agent = saved_pane
             .and_then(|pane| pane.managed_agent_kind.as_deref())
@@ -595,6 +597,7 @@ fn restore_tab(
                 terminal.set_manual_label(label);
             }
             terminal.todo = saved_todo;
+            terminal.pin = saved_pin;
             if let Some(session) = restored_agent_session {
                 terminal.set_persisted_agent_session(session);
             }
@@ -696,6 +699,7 @@ fn restore_tab(
                     terminal.set_manual_label(label);
                 }
                 terminal.todo = saved_todo;
+                terminal.pin = saved_pin;
                 if let Some(session) = restored_agent_session {
                     terminal.set_persisted_agent_session(session);
                 }
@@ -1546,6 +1550,7 @@ mod tests {
                             agent_resume: None,
                             launch_argv: None,
                             todo: None,
+                            pin: None,
                         },
                     )]),
                     zoomed: false,
@@ -1560,6 +1565,7 @@ mod tests {
             sidebar_section_split: None,
             collapsed_space_keys: Default::default(),
             agent_labels: Default::default(),
+            pins_from_todo: true,
         };
         let (events, _event_rx) = mpsc::channel(4);
 
@@ -1630,6 +1636,7 @@ mod tests {
                                 agent_resume: None,
                                 launch_argv: None,
                                 todo: None,
+                                pin: None,
                             },
                         ),
                         (
@@ -1643,6 +1650,7 @@ mod tests {
                                 agent_resume: None,
                                 launch_argv: None,
                                 todo: None,
+                                pin: None,
                             },
                         ),
                     ]),
@@ -1658,6 +1666,7 @@ mod tests {
             sidebar_section_split: None,
             collapsed_space_keys: Default::default(),
             agent_labels: Default::default(),
+            pins_from_todo: true,
         };
         let (events, _event_rx) = mpsc::channel(4);
 
@@ -1699,6 +1708,7 @@ mod tests {
                     agent_resume: None,
                     launch_argv: None,
                     todo: None,
+                    pin: None,
                 },
             )
         };
@@ -1716,6 +1726,7 @@ mod tests {
             agent_resume: None,
             launch_argv: None,
             todo: None,
+            pin: None,
         };
         let snapshot = SessionSnapshot {
             version: super::super::snapshot::SNAPSHOT_VERSION,
@@ -1770,6 +1781,7 @@ mod tests {
             sidebar_section_split: None,
             collapsed_space_keys: Default::default(),
             agent_labels: Default::default(),
+            pins_from_todo: true,
         };
         let (events, _event_rx) = mpsc::channel(4);
 
@@ -1870,6 +1882,7 @@ mod tests {
                             agent_resume: None,
                             launch_argv: None,
                             todo: None,
+                            pin: None,
                         },
                     )]),
                     zoomed: false,
@@ -1884,6 +1897,7 @@ mod tests {
             sidebar_section_split: None,
             collapsed_space_keys: Default::default(),
             agent_labels: Default::default(),
+            pins_from_todo: true,
         };
         let (events, _event_rx) = mpsc::channel(4);
 
@@ -2252,6 +2266,7 @@ mod tests {
                 agent_resume: None,
                 launch_argv: None,
                 todo: None,
+                pin: None,
             },
         );
         let mut history = SessionHistorySnapshot {
@@ -2300,6 +2315,7 @@ mod tests {
             sidebar_section_split: Some(0.5),
             collapsed_space_keys: Default::default(),
             agent_labels: Default::default(),
+            pins_from_todo: true,
         };
         history.layout_fingerprint = super::super::snapshot::layout_fingerprint(&snapshot);
         (snapshot, history)

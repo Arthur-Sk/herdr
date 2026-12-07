@@ -4,6 +4,7 @@
 //! - `actions.rs` — state mutations (testable without PTYs/async)
 
 pub(crate) mod actions;
+mod agent_pins;
 mod agent_resume;
 #[cfg(test)]
 mod agent_suspend_tests;
@@ -439,6 +440,7 @@ impl App {
             .as_ref()
             .map(|snap| crate::agent_labels::AgentLabelStore::from_saved(snap.agent_labels.clone()))
             .unwrap_or_default();
+        let pins_from_todo = snapshot.as_ref().is_none_or(|snap| snap.pins_from_todo);
         let (workspaces, active, selected) = if let Some(snap) = snapshot {
             let history = config
                 .experimental
@@ -711,6 +713,9 @@ impl App {
         };
         app.configure_tab_bar_status(&config.ui.tab_bar_right, &config.ui.tab_bar_right_separator);
         app.configure_window_title(&config.ui.window_title);
+        if !pins_from_todo && app.state.pin_todo_marks() {
+            app.state.mark_session_dirty();
+        }
         app.refresh_restored_workspace_git_metadata();
         app.sync_todo_reminder_due();
         app.schedule_agent_insight_refresh();
@@ -778,6 +783,9 @@ impl App {
                 .get(idx)
                 .and_then(|ws| ws.focused_pane_id().map(|pane_id| (idx, pane_id)))
         });
+        if !snapshot.pins_from_todo && app.state.pin_todo_marks() {
+            app.state.mark_session_dirty();
+        }
         app.refresh_restored_workspace_git_metadata();
         app.sync_todo_reminder_due();
         app.schedule_agent_insight_refresh();

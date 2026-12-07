@@ -2,6 +2,7 @@ use std::time::{Duration, Instant};
 
 mod agent_actions;
 mod agent_labels;
+mod agent_pins;
 mod agent_view;
 mod agents;
 mod env;
@@ -1125,6 +1126,7 @@ impl App {
                 return self.handle_agent_labels_set(request.id, params);
             }
             Method::AgentLabelsList(_) => return self.handle_agent_labels_list(request.id),
+            Method::AgentPinSet(params) => return self.handle_agent_pin_set(request.id, params),
             Method::AgentViewSet(params) => return self.handle_agent_view_set(request.id, params),
             Method::AgentViewClear(params) => {
                 return self.handle_agent_view_clear(request.id, params);

@@ -10,7 +10,7 @@ pub use id::TerminalId;
 pub use runtime::TerminalRuntime;
 pub(crate) use runtime_registry::TerminalRuntimeRegistry;
 pub use state::{
-    AgentMetadataReport, EffectivePresentation, EffectiveStateChange, TerminalState,
+    AgentMetadataReport, EffectivePresentation, EffectiveStateChange, TerminalPin, TerminalState,
     TerminalStateMutation, TerminalTodo,
 };
 pub(crate) use title::stripped_terminal_title;

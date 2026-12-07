@@ -29,6 +29,10 @@ pub struct SessionSnapshot {
     /// Display labels by agent session id; see `crate::agent_labels`.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub agent_labels: std::collections::BTreeMap<String, crate::agent_labels::StoredAgentLabels>,
+    /// Set once the TODO marks of an older build were pinned; see
+    /// `crate::app::AppState::pin_todo_marks`.
+    #[serde(default)]
+    pub pins_from_todo: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -116,6 +120,8 @@ pub struct PaneSnapshot {
     pub launch_argv: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub todo: Option<PaneTodoSnapshot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin: Option<PanePinSnapshot>,
 }
 
 /// A pane's TODO mark; see `TerminalTodo`.
@@ -123,6 +129,18 @@ pub struct PaneSnapshot {
 pub struct PaneTodoSnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remind_at: Option<u64>,
+}
+
+/// A pane's pin; see `TerminalPin`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PanePinSnapshot {
+    pub order: u64,
+}
+
+impl From<PanePinSnapshot> for crate::terminal::TerminalPin {
+    fn from(pin: PanePinSnapshot) -> Self {
+        Self { order: pin.order }
+    }
 }
 
 impl From<PaneTodoSnapshot> for crate::terminal::TerminalTodo {
@@ -217,6 +235,8 @@ struct RawSessionSnapshot {
     collapsed_space_keys: std::collections::HashSet<String>,
     #[serde(default)]
     agent_labels: std::collections::BTreeMap<String, crate::agent_labels::StoredAgentLabels>,
+    #[serde(default)]
+    pins_from_todo: bool,
 }
 
 fn migrate_snapshot(raw: RawSessionSnapshot) -> Result<SessionSnapshot, String> {
@@ -233,6 +253,7 @@ fn migrate_snapshot(raw: RawSessionSnapshot) -> Result<SessionSnapshot, String> 
         sidebar_section_split: raw.sidebar_section_split,
         collapsed_space_keys: raw.collapsed_space_keys,
         agent_labels: raw.agent_labels,
+        pins_from_todo: raw.pins_from_todo,
     })
 }
 
@@ -305,6 +326,7 @@ pub fn capture(
         sidebar_section_split: None,
         collapsed_space_keys: std::collections::HashSet::new(),
         agent_labels: Default::default(),
+        pins_from_todo: true,
     }
 }
 
@@ -379,6 +401,9 @@ fn capture_tab(
             .map(|todo| PaneTodoSnapshot {
                 remind_at: todo.remind_at,
             });
+        let pin = terminal
+            .and_then(|terminal| terminal.pin)
+            .map(|pin| PanePinSnapshot { order: pin.order });
         let agent_session = terminal.and_then(|terminal| {
             if let Some(authority) = terminal.hook_authority.as_ref() {
                 if let Some(session_ref) = authority.session_ref.as_ref() {
@@ -418,6 +443,7 @@ fn capture_tab(
                 agent_resume,
                 launch_argv,
                 todo,
+                pin,
             },
         );
     }
@@ -561,6 +587,30 @@ mod tests {
         let pane: PaneSnapshot = serde_json::from_str(r#"{"cwd":"/tmp"}"#).unwrap();
         assert_eq!(pane.todo, None);
         assert!(!serde_json::to_string(&pane).unwrap().contains("todo"));
+    }
+
+    #[test]
+    fn pins_persist_and_a_snapshot_without_the_flag_still_needs_its_todo_marks_pinned() {
+        let pane: PaneSnapshot =
+            serde_json::from_str(r#"{"cwd":"/tmp","pin":{"order":3}}"#).unwrap();
+        assert_eq!(pane.pin, Some(PanePinSnapshot { order: 3 }));
+        let pane: PaneSnapshot = serde_json::from_str(r#"{"cwd":"/tmp"}"#).unwrap();
+        assert_eq!(pane.pin, None);
+        assert!(!serde_json::to_string(&pane).unwrap().contains("pin"));
+
+        let older =
+            super::parse_snapshot(r#"{"version":3,"workspaces":[],"active":null,"selected":0}"#)
+                .unwrap();
+        assert!(!older.pins_from_todo);
+        let saved = super::capture(
+            &[],
+            &HashMap::new(),
+            &crate::terminal::TerminalRuntimeRegistry::default(),
+            None,
+            0,
+        );
+        let reloaded = super::parse_snapshot(&serde_json::to_string(&saved).unwrap()).unwrap();
+        assert!(reloaded.pins_from_todo);
     }
 
     use std::collections::HashMap;
@@ -711,6 +761,7 @@ mod tests {
             sidebar_section_split: Some(0.5),
             collapsed_space_keys: std::collections::HashSet::new(),
             agent_labels: Default::default(),
+            pins_from_todo: true,
         };
         let json = serde_json::to_string(&snap).unwrap();
         let restored = parse_snapshot(&json).unwrap();
@@ -756,6 +807,7 @@ mod tests {
                 agent_resume: None,
                 launch_argv: None,
                 todo: None,
+                pin: None,
             },
         );
         panes.insert(
@@ -769,6 +821,7 @@ mod tests {
                 agent_resume: None,
                 launch_argv: None,
                 todo: None,
+                pin: None,
             },
         );
 
@@ -803,6 +856,7 @@ mod tests {
             sidebar_section_split: Some(0.5),
             collapsed_space_keys: std::collections::HashSet::new(),
             agent_labels: Default::default(),
+            pins_from_todo: true,
             version: SNAPSHOT_VERSION,
         };
 
@@ -1457,6 +1511,7 @@ mod tests {
                 agent_resume: None,
                 launch_argv: None,
                 todo: None,
+                pin: None,
             },
         );
         panes.insert(
@@ -1472,6 +1527,7 @@ mod tests {
                 agent_resume: None,
                 launch_argv: None,
                 todo: None,
+                pin: None,
             },
         );
 
@@ -1507,6 +1563,7 @@ mod tests {
             sidebar_section_split: Some(0.5),
             collapsed_space_keys: std::collections::HashSet::new(),
             agent_labels: Default::default(),
+            pins_from_todo: true,
         };
 
         let json = serde_json::to_string(&snap).unwrap();

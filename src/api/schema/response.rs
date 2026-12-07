@@ -125,6 +125,10 @@ pub enum ResponseResult {
     AgentLabelsList {
         entries: Vec<super::agents::AgentLabelsEntry>,
     },
+    /// The pinned agents' panes, highest first (fork: `agent.pin.set`).
+    AgentPins {
+        pinned: Vec<String>,
+    },
     AgentView {
         active: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]

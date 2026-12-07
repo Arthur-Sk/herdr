@@ -1282,6 +1282,29 @@
           },
           "type": "object"
         },
+        "AgentPinSetParams": {
+          "description": "Pins an agent at the top of the sidebar, moves its pin, or unpins it\n(fork). The pin stays on the agent's pane, as a TODO mark does.",
+          "properties": {
+            "move_by": {
+              "description": "Places to move the pin among the others once pinned, negative\ntoward the top; it stops at either end. A new pin starts last.",
+              "format": "int32",
+              "type": "integer"
+            },
+            "pinned": {
+              "default": true,
+              "description": "False removes the pin.",
+              "type": "boolean"
+            },
+            "target": {
+              "description": "An agent as `agent.get` takes it.",
+              "type": "string"
+            }
+          },
+          "required": [
+            "target"
+          ],
+          "type": "object"
+        },
         "AgentPromptParams": {
           "properties": {
             "target": {
@@ -5570,6 +5593,22 @@
         {
           "properties": {
             "method": {
+              "const": "agent.pin.set",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/AgentPinSetParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
               "const": "agent.view.set",
               "type": "string"
             },
@@ -6921,6 +6960,10 @@
             },
             "pane_id": {
               "type": "string"
+            },
+            "pinned": {
+              "description": "A person pinned the agent at the top of the sidebar (fork).",
+              "type": "boolean"
             },
             "revision": {
               "format": "uint64",
@@ -10138,6 +10181,26 @@
               "required": [
                 "type",
                 "entries"
+              ],
+              "type": "object"
+            },
+            {
+              "description": "The pinned agents' panes, highest first (fork: `agent.pin.set`).",
+              "properties": {
+                "pinned": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "type": {
+                  "const": "agent_pins",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "type",
+                "pinned"
               ],
               "type": "object"
             },

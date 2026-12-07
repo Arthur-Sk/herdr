@@ -164,6 +164,8 @@ pub struct TerminalState {
     pub restore_error: Option<String>,
     /// Set while a person has marked this terminal's agent TODO; cleared only by hand.
     pub todo: Option<TerminalTodo>,
+    /// Set while a person has pinned this terminal's agent; see `crate::agent_pin`.
+    pub pin: Option<TerminalPin>,
     /// What the transcript of the Claude session here says (fork).
     pub(crate) insight: crate::agent_insight::AgentInsightState,
     /// An exit the person asked for and what follows it (fork).
@@ -175,6 +177,13 @@ pub struct TerminalState {
 pub struct TerminalTodo {
     /// When to remind, in Unix seconds; cleared once the reminder fires.
     pub remind_at: Option<u64>,
+}
+
+/// A person's pin on a terminal's agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TerminalPin {
+    /// Its place among the pins: a smaller order stands higher.
+    pub order: u64,
 }
 
 impl TerminalState {
@@ -216,6 +225,7 @@ impl TerminalState {
             pending_agent_resume_plan: None,
             restore_error: None,
             todo: None,
+            pin: None,
             insight: Default::default(),
             pending_agent_exit: None,
         }

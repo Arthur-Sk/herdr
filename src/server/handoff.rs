@@ -545,6 +545,7 @@ mod tests {
             sidebar_section_split: None,
             collapsed_space_keys: Default::default(),
             agent_labels: Default::default(),
+            pins_from_todo: true,
         }
     }
 

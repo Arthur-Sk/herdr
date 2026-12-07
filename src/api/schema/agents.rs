@@ -252,10 +252,39 @@ cli_params! {
         #[serde(default, skip_serializing_if = "super::is_false")]
         pub lead: bool => Field::new(false).input(bindings::label_flag("lead", "First among its group's agents in the same state")),
         #[serde(default, skip_serializing_if = "super::is_false")]
-        pub pinned: bool => Field::new(false).input(bindings::label_flag("pin", "Keep above the agents list")),
+        pub pinned: bool => Field::new(false).input(bindings::label_flag("pin", "Show as the head at the top of the sidebar")),
         /// Removes the session's labels; no other label may be given.
         #[serde(default, skip_serializing_if = "super::is_false")]
         pub clear: bool => Field::new(false).input(bindings::label_flag("clear", "Remove the session's labels")),
+    }
+}
+
+cli_params! {
+    /// Pins an agent at the top of the sidebar, moves its pin, or unpins it
+    /// (fork). The pin stays on the agent's pane, as a TODO mark does.
+    #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+    pub struct AgentPinSetParams => AgentPinProjection {
+        /// An agent as `agent.get` takes it.
+        pub target: String => Field::new(String::new()).input(bindings::target()),
+        /// False removes the pin.
+        #[serde(default = "super::common::default_true")]
+        pub pinned: bool => Field::new(true),
+        /// Places to move the pin among the others once pinned, negative
+        /// toward the top; it stops at either end. A new pin starts last.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        pub move_by: i32 => Field::new(0).input(bindings::pin_up()).input(bindings::pin_down()),
+    }
+}
+
+fn is_zero(value: &i32) -> bool {
+    *value == 0
+}
+
+crate::cli::projection::cli_projection! {
+    pub(crate) AgentUnpinProjection for AgentPinSetParams {
+        target => Field::new(String::new()).input(bindings::target()),
+        pinned => Field::new(false),
+        move_by => Field::new(0),
     }
 }
 
@@ -322,6 +351,9 @@ pub struct AgentInfo {
     /// Display labels of the agent's session; omitted when it has none (fork).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub labels: Option<AgentLabels>,
+    /// A person pinned the agent at the top of the sidebar (fork).
+    #[serde(default, skip_serializing_if = "super::is_false")]
+    pub pinned: bool,
     pub revision: u64,
 }
 

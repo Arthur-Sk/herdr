@@ -175,6 +175,7 @@ mod tests {
             "layout.set_split_ratio",
             "agent.rename",
             "agent.labels.set",
+            "agent.pin.set",
             "agent.view.set",
             "agent.view.clear",
             "agent.focus",
