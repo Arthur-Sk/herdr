@@ -203,7 +203,7 @@ pub(super) fn render_agent_panel(
         }
     }
     // The title and the line under it, which the views by labels give to
-    // the logins' limits.
+    // the logins' limits, one line per login.
     let mut body_y = title_y.saturating_add(2).min(area.bottom());
     if by_labels {
         let label_width = view_label.map_or(0, |label| display_width(label) as u16);
@@ -212,14 +212,20 @@ pub(super) fn render_agent_panel(
             ..title
         };
         render_waiting_summary(buffer, summary, snapshot, config);
-        if title_y + 1 < area.bottom() {
-            render_login_limits(
-                buffer,
-                Rect::new(area.x, title_y + 1, area.width, 1),
-                snapshot,
-                config,
-            );
-        }
+        let limits_y = title_y.saturating_add(1).min(area.bottom());
+        let limits_height = (area.bottom() - limits_y)
+            .saturating_sub(MIN_LIST_ROWS_UNDER_LIMITS)
+            .max(1)
+            .min(area.bottom() - limits_y);
+        let limit_lines = super::login_limits::render_login_limits(
+            buffer,
+            Rect::new(area.x, limits_y, area.width, limits_height),
+            snapshot,
+            config,
+        );
+        body_y = limits_y
+            .saturating_add(limit_lines.max(1))
+            .min(area.bottom());
         body_y += super::agent_pins::render_pinned(
             buffer,
             Rect::new(area.x, body_y, area.width, area.bottom() - body_y),
@@ -343,6 +349,9 @@ pub(super) fn render_agent_panel(
     );
 }
 
+/// The rows the agents list keeps under the logins' limits.
+const MIN_LIST_ROWS_UNDER_LIMITS: u16 = 3;
+
 /// What the agents header calls a view of the list with folders.
 fn agent_view_label(sort: crate::config::AgentPanelSortConfig) -> &'static str {
     match sort {
@@ -420,73 +429,6 @@ fn render_waiting_summary(
                 .add_modifier(Modifier::BOLD),
         );
         x += width + 1;
-    }
-}
-
-/// The limits of the logins agents run under: "cc 45% · cc-2 92% · per ⏸ 18:30".
-fn render_login_limits(
-    buffer: &mut Buffer,
-    line: Rect,
-    snapshot: &ClientShellSnapshot,
-    config: &ClientShellConfig,
-) {
-    use super::agent_insight_view as view;
-
-    let palette = &config.palette;
-    let now = crate::pane_todo::unix_now();
-    let mut x = line.x + 1;
-    let mut first = true;
-    for status in view::login_statuses(&snapshot.agents) {
-        let limited = status
-            .limited_until
-            .filter(|until| *until == 0 || *until > now);
-        if status.agents == 0 && limited.is_none() && !status.login_expired {
-            continue;
-        }
-        let (usage, color) = if status.login_expired {
-            ("login".to_owned(), palette.red)
-        } else if let Some(until) = limited {
-            (
-                format!(
-                    "{} {}",
-                    LIMIT_ICON,
-                    view::limit_label(crate::agent_insight::LimitHit::Usage {
-                        resets_at: (until > 0).then_some(until),
-                    })
-                ),
-                palette.peach,
-            )
-        } else if let Some(percent) = status.five_hour_percent {
-            let color = match percent {
-                90.. => palette.red,
-                70..90 => palette.peach,
-                _ => palette.overlay0,
-            };
-            let mut usage = format!("{percent}%");
-            if let Some(week) = status.week_percent.filter(|week| *week >= 80) {
-                usage.push_str(&format!(" wk{week}%"));
-            }
-            (usage, color)
-        } else {
-            ("–".to_owned(), palette.overlay0)
-        };
-        let login = view::short_login(&status.login);
-        let separator = if first { "" } else { " · " };
-        let width = display_width(separator) + display_width(login) + 1 + display_width(&usage);
-        if x as usize + width > line.right() as usize {
-            break;
-        }
-        let dim = Style::default().fg(palette.overlay0);
-        for (text, style) in [
-            (separator.to_owned(), dim),
-            (format!("{login} "), dim),
-            (usage, Style::default().fg(color)),
-        ] {
-            let text_width = display_width(&text) as u16;
-            put_text(buffer, x, line.y, text_width, &text, style);
-            x += text_width;
-        }
-        first = false;
     }
 }
 

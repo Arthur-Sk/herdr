@@ -634,6 +634,7 @@ pub(crate) struct UsageRecord {
     pub(crate) five_hour_percent: Option<u8>,
     pub(crate) five_hour_resets_at: Option<u64>,
     pub(crate) week_percent: Option<u8>,
+    pub(crate) week_resets_at: Option<u64>,
 }
 
 pub(crate) fn read_usage(home: &Path, session_id: &str) -> Option<UsageRecord> {
@@ -653,14 +654,18 @@ fn parse_usage(text: &str) -> Option<UsageRecord> {
             .and_then(serde_json::Value::as_f64)
             .map(|percent| percent.clamp(0.0, 255.0) as u8)
     };
+    let resets_at = |window: &str| {
+        value
+            .pointer(&format!("/{window}/resets_at"))
+            .and_then(serde_json::Value::as_f64)
+            .map(|at| at as u64)
+    };
     Some(UsageRecord {
         recorded_at: value.get("recorded_at")?.as_u64()?,
         five_hour_percent: percent("five_hour"),
-        five_hour_resets_at: value
-            .pointer("/five_hour/resets_at")
-            .and_then(serde_json::Value::as_f64)
-            .map(|at| at as u64),
+        five_hour_resets_at: resets_at("five_hour"),
         week_percent: percent("seven_day"),
+        week_resets_at: resets_at("seven_day"),
     })
 }
 
@@ -677,6 +682,8 @@ pub(crate) struct LoginStatus {
     pub(crate) five_hour_resets_at: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) week_percent: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) week_resets_at: Option<u64>,
     /// An agent under it hit a limit: when it lifts, or 0 when unknown.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) limited_until: Option<u64>,
@@ -1238,7 +1245,7 @@ mod tests {
         std::fs::create_dir_all(&usage).unwrap();
         std::fs::write(
             usage.join("s1.json"),
-            r#"{"recorded_at":100,"five_hour":{"used_percentage":91.6,"resets_at":2000},"seven_day":{"used_percentage":42}}"#,
+            r#"{"recorded_at":100,"five_hour":{"used_percentage":91.6,"resets_at":2000},"seven_day":{"used_percentage":42,"resets_at":9000}}"#,
         )
         .unwrap();
         assert_eq!(
@@ -1248,6 +1255,7 @@ mod tests {
                 five_hour_percent: Some(91),
                 five_hour_resets_at: Some(2000),
                 week_percent: Some(42),
+                week_resets_at: Some(9000),
             })
         );
         let projects = home.path().join(".claude/projects/-var-www");

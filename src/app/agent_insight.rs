@@ -188,6 +188,7 @@ impl App {
                     status.five_hour_percent = usage.five_hour_percent;
                     status.five_hour_resets_at = usage.five_hour_resets_at;
                     status.week_percent = usage.week_percent.or(status.week_percent);
+                    status.week_resets_at = usage.week_resets_at.or(status.week_resets_at);
                 }
             }
             match terminal.insight.insight.limit {

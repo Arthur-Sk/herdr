@@ -433,3 +433,50 @@ fn by_default_the_directions_view_keeps_the_spaces_on_top() {
     assert!(lines[agents + 2].contains("Head"), "{text}");
     assert!(agents + 2 < line_of(&lines, "▾ ops"), "{text}");
 }
+
+#[test]
+fn the_header_gives_each_login_with_a_live_agent_a_line() {
+    let resets_at = crate::pane_todo::unix_now() + 3_600;
+    let logins = format!(
+        r#"[{{"login":"claude-cc-2","agents":1,"five_hour_percent":96,"five_hour_resets_at":{resets_at},"week_percent":81}},{{"login":"claude","agents":2,"five_hour_percent":35,"five_hour_resets_at":{resets_at},"week_percent":12}},{{"login":"claude-per","agents":0,"five_hour_percent":50}},{{"login":"claude-cc","agents":1}}]"#
+    );
+    let mut agents = direction_agents();
+    for agent in &mut agents {
+        agent.tokens.push((
+            crate::agent_insight::LOGINS_TOKEN.to_owned(),
+            logins.clone(),
+        ));
+    }
+    let mut config = directions_config();
+    config.agents_above_spaces = true;
+    let mut state = state_with(agents, config);
+    let lines = sidebar_lines(&mut state);
+    let frame = state.compose(SIZE.0, SIZE.1).expect("sidebar frame");
+    let text = lines.join("\n");
+
+    let logins = lines[1..4]
+        .iter()
+        .map(|line| line.split_whitespace().next().unwrap_or_default())
+        .collect::<Vec<_>>();
+    assert_eq!(logins, ["claude", "cc", "cc-2"], "{text}");
+    assert!(
+        lines[1].contains("5h 35%") && lines[1].contains("нед 12%"),
+        "{text}"
+    );
+    assert!(lines[2].contains("5h – · нед –"), "{text}");
+    assert!(!text.contains("per "), "{text}");
+    assert!(lines[4].contains("Head"), "{text}");
+
+    let palette = &state.config.palette;
+    let color_of = |row: usize, needle: &str| {
+        let column = lines[row]
+            .find(needle)
+            .map(|byte| lines[row][..byte].chars().count())
+            .unwrap_or_else(|| panic!("{needle:?} in {:?}", lines[row]));
+        frame.cells[row * frame.width as usize + column].fg
+    };
+    let packed = crate::protocol::color_to_u32;
+    assert_eq!(color_of(1, "35%"), packed(palette.text));
+    assert_eq!(color_of(3, "96%"), packed(palette.red));
+    assert_eq!(color_of(3, "81%"), packed(palette.peach));
+}

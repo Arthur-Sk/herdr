@@ -142,7 +142,7 @@ herdr agent label --agent-session "$SESSION_ID" --name Head --group ops/orchestr
 herdr agent label w1:p2 --group thex --role direction-head --lead
 ```
 
-With `ui.agent_panel_sort = "directions"` the panel groups agents by `--group` as a tree, with pinned agents on top and the agents waiting for you first in each group; `"layers"` groups them by `--layer`. With `ui.agents_above_spaces = true` both views put the agents panel above the spaces, which then fold to their header; by default the spaces stay on top.
+With `ui.agent_panel_sort = "directions"` the panel groups agents by `--group` as a tree, with pinned agents on top and the agents waiting for you first in each group; `"layers"` groups them by `--layer`. With `ui.agents_above_spaces = true` both views put the agents panel above the spaces, which then fold to their header; by default the spaces stay on top. Under the panel title, these views give each Claude login with a live agent a line: its 5-hour usage with the local reset time and its weekly usage with the reset day (`claude-cc-2  5h 35% ↻19:30 · нед 69% ↻пт`), `–` where a value is unknown. A value turns to the warning colour from 80% and to danger from 95%; a narrow sidebar shortens login names and drops reset times first.
 
 ## Custom status labels
 
