@@ -661,9 +661,10 @@ pub(super) struct FolderRow {
     pub(super) collapsed: bool,
     /// Spaces or agents anywhere inside.
     pub(super) count: usize,
-    /// How many of them wait for a person (blocked, done or idle) and how many
-    /// are working.
+    /// How many of them wait for a person (asking, done or idle), how many a
+    /// usage limit holds and how many are working.
     pub(super) waiting: usize,
+    pub(super) limited: usize,
     pub(super) working: usize,
     /// The most urgent state among the waiting ones: what colours their count.
     pub(super) waiting_status: AgentStatus,
@@ -705,8 +706,6 @@ pub(super) enum AgentListRow {
 /// The groups of the priority view, in the order it shows them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum AgentGroup {
-    /// Marked TODO: put aside to come back to, whatever its state.
-    Todo,
     /// Blocked on a prompt, or stopped on a message that asks the person
     /// something: stays here, seen or not, until answered or dismissed.
     Question,
@@ -725,9 +724,8 @@ pub(super) enum AgentGroup {
 }
 
 impl AgentGroup {
-    pub(super) fn of(status: AgentStatus, todo: bool, attention: Attention) -> Self {
+    pub(super) fn of(status: AgentStatus, attention: Attention) -> Self {
         match status {
-            _ if todo => Self::Todo,
             AgentStatus::Working => Self::Working,
             AgentStatus::Blocked => Self::Question,
             _ if attention == Attention::Limit => Self::Limit,
@@ -738,19 +736,12 @@ impl AgentGroup {
         }
     }
 
-    /// The group an agent shows in, or with `inside_todo` the state it shows
-    /// under inside TODO.
-    pub(super) fn of_agent(agent: &crate::protocol::ClientShellAgent, inside_todo: bool) -> Self {
-        Self::of(
-            agent.agent_status,
-            !inside_todo && agent_is_todo(agent),
-            Attention::of(agent),
-        )
+    pub(super) fn of_agent(agent: &crate::protocol::ClientShellAgent) -> Self {
+        Self::of(agent.agent_status, Attention::of(agent))
     }
 
     pub(super) fn label(self) -> &'static str {
         match self {
-            Self::Todo => "todo",
             Self::Question => "question",
             Self::Limit => "limit",
             Self::Done => "done",
@@ -767,32 +758,24 @@ impl AgentGroup {
     }
 }
 
-/// The head of a priority group, or of a state inside the TODO group: TODO
-/// agents split again into done, working, idle and other.
+/// The head of a group of the priority view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct GroupHead {
     pub(super) group: AgentGroup,
-    /// The state inside the group this head stands for; none for a whole group.
-    pub(super) state: Option<AgentGroup>,
 }
 
 impl GroupHead {
     pub(super) fn group(group: AgentGroup) -> Self {
-        Self { group, state: None }
+        Self { group }
     }
 
-    /// What the head shows: the group's name, or the state's inside TODO.
     pub(super) fn label(self) -> &'static str {
-        self.state.unwrap_or(self.group).label()
+        self.group.label()
     }
 
-    /// The name it folds under in `collapsed_groups`: "idle", or "todo/idle"
-    /// for the idle agents inside TODO.
+    /// The name it folds under in `collapsed_groups`.
     pub(super) fn key(self) -> String {
-        match self.state {
-            Some(state) => format!("{}/{}", self.group.label(), state.label()),
-            None => self.group.label().to_owned(),
-        }
+        self.group.label().to_owned()
     }
 }
 
@@ -842,6 +825,7 @@ struct TreeItem<T> {
 struct FolderStats {
     count: usize,
     waiting: usize,
+    limited: usize,
     working: usize,
     waiting_status: Option<AgentStatus>,
     todo: bool,
@@ -900,7 +884,8 @@ fn build_tree<T: Clone>(
             let stat = stats.entry(path.to_owned()).or_default();
             stat.count += 1;
             stat.todo |= item.todo;
-            match AgentGroup::of(item.status, item.todo, item.attention) {
+            match AgentGroup::of(item.status, item.attention) {
+                AgentGroup::Limit => stat.limited += 1,
                 group if group.waits() => {
                     stat.waiting += 1;
                     // A question colours the count as a blocked agent does.
@@ -952,6 +937,7 @@ fn walk_tree<T: Clone>(
             collapsed,
             count: stats.map_or(0, |stats| stats.count),
             waiting: stats.map_or(0, |stats| stats.waiting),
+            limited: stats.map_or(0, |stats| stats.limited),
             working: stats.map_or(0, |stats| stats.working),
             waiting_status: stats
                 .and_then(|stats| stats.waiting_status)
@@ -1198,15 +1184,14 @@ pub(super) fn agent_order_in_folders(
         .collect()
 }
 
-/// Every agent in the groups of the priority view: marked TODO, asking (blocked
-/// first), held by a limit, done, working, idle, unknown; inside TODO the same
-/// states in the same order; the latest change first within each state.
+/// Every agent in the groups of the priority view: asking (blocked first),
+/// held by a limit, done, working, idle, unknown; the latest change first
+/// within each group.
 pub(super) fn priority_agent_order(snapshot: &ClientShellSnapshot) -> Vec<String> {
     let mut agents = snapshot.agents.iter().collect::<Vec<_>>();
     agents.sort_by_key(|agent| {
         (
-            AgentGroup::of_agent(agent, false),
-            AgentGroup::of_agent(agent, true),
+            AgentGroup::of_agent(agent),
             attention_rank(agent.agent_status),
             std::cmp::Reverse(agent.state_change_seq),
         )
@@ -1218,17 +1203,16 @@ pub(super) fn priority_agent_order(snapshot: &ClientShellSnapshot) -> Vec<String
 }
 
 /// The agents waiting for a person, most urgent first: asking (blocked first),
-/// held by a limit, done, idle; agents marked TODO are left out. What "next
-/// waiting agent" walks.
+/// held by a limit, done, idle. What "next waiting agent" walks.
 pub(super) fn waiting_agent_order(snapshot: &ClientShellSnapshot) -> Vec<String> {
     let mut agents = snapshot
         .agents
         .iter()
-        .filter(|agent| AgentGroup::of_agent(agent, false).waits())
+        .filter(|agent| AgentGroup::of_agent(agent).waits())
         .collect::<Vec<_>>();
     agents.sort_by_key(|agent| {
         (
-            AgentGroup::of_agent(agent, false),
+            AgentGroup::of_agent(agent),
             attention_rank(agent.agent_status),
             std::cmp::Reverse(agent.state_change_seq),
         )
@@ -1239,11 +1223,11 @@ pub(super) fn waiting_agent_order(snapshot: &ClientShellSnapshot) -> Vec<String>
         .collect()
 }
 
-/// The agents list of a sidebar with folders: the folder tree (agents in
-/// their spaces' order inside each folder); sorted by priority, everyone
-/// in the groups todo, question, limit, done, working, idle and other, with
-/// TODO split again by those states under heads of their own; or the groups of
-/// the agents' labels (see `agent_directions`).
+/// The agents list of a sidebar with folders, without the agents at the top
+/// of the sidebar (see `agent_pins`): the folder tree (agents in their spaces'
+/// order inside each folder); sorted by priority, everyone in the groups
+/// question, limit, done, working, idle and other; or the groups of the
+/// agents' labels (see `agent_directions`).
 pub(super) fn agent_panel_rows(
     snapshot: &ClientShellSnapshot,
     folders: &SidebarFolders,
@@ -1256,11 +1240,7 @@ pub(super) fn agent_panel_rows(
             super::agent_directions::label_group_rows(snapshot, folders, view, filter)
         }
         AgentPanelSortConfig::Spaces => {
-            let order = super::agent_sidebar::ordered_agent_pane_ids(
-                snapshot,
-                AgentPanelSortConfig::Spaces,
-            );
-            agent_list_rows(snapshot, &order, folders, filter)
+            agent_list_rows(snapshot, &listed_in_spaces_order(snapshot), folders, filter)
         }
     };
     rows.extend(closed_rows(folders, filter));
@@ -1305,12 +1285,27 @@ fn closed_rows(folders: &SidebarFolders, filter: &SidebarFilter) -> Vec<AgentLis
     rows
 }
 
+/// The agents the list shows in their spaces' order: all but those at the top
+/// of the sidebar.
+fn listed_in_spaces_order(snapshot: &ClientShellSnapshot) -> Vec<String> {
+    without_top(
+        snapshot,
+        super::agent_sidebar::ordered_agent_pane_ids(snapshot, AgentPanelSortConfig::Spaces),
+    )
+}
+
+fn without_top(snapshot: &ClientShellSnapshot, mut order: Vec<String>) -> Vec<String> {
+    let top = super::agent_pins::top_agents(snapshot);
+    order.retain(|pane_id| !top.contains(pane_id));
+    order
+}
+
 fn priority_rows(
     snapshot: &ClientShellSnapshot,
     folders: &SidebarFolders,
     filter: &SidebarFilter,
 ) -> Vec<AgentListRow> {
-    let agents = priority_agent_order(snapshot)
+    let agents = without_top(snapshot, priority_agent_order(snapshot))
         .into_iter()
         .filter_map(|pane_id| {
             let agent = snapshot
@@ -1318,79 +1313,55 @@ fn priority_rows(
                 .iter()
                 .find(|agent| agent.pane_id == pane_id)?;
             let folder = folders.agent_folder(&agent.pane_id, &agent.workspace_id);
-            (!filter.is_active() || filter.matches(&agent_text(snapshot, agent, folder))).then(
-                || {
-                    let group = AgentGroup::of_agent(agent, false);
-                    let state =
-                        (group == AgentGroup::Todo).then(|| AgentGroup::of_agent(agent, true));
-                    (pane_id, group, state, agent.agent_status)
-                },
-            )
+            (!filter.is_active() || filter.matches(&agent_text(snapshot, agent, folder)))
+                .then(|| (pane_id, AgentGroup::of_agent(agent), agent.agent_status))
         })
         .collect::<Vec<_>>();
     let mut rows = Vec::new();
-    for (index, (pane_id, group, state, status)) in agents.iter().enumerate() {
-        let previous = index.checked_sub(1).map(|previous| &agents[previous]);
-        let mut heads = vec![(GroupHead::group(*group), previous.map(|p| p.1 != *group))];
-        if state.is_some() {
-            let head = GroupHead {
-                group: *group,
-                state: *state,
-            };
-            heads.push((head, previous.map(|p| (p.1, p.2) != (*group, *state))));
-        }
-        let mut collapsed = false;
-        for (head, starts) in heads {
-            let head_collapsed = folders.collapsed_groups.contains(&head.key());
-            if starts.unwrap_or(true) {
-                rows.push(AgentListRow::Group {
-                    head,
-                    count: agents
-                        .iter()
-                        .filter(|(_, other_group, other_state, _)| {
-                            *other_group == head.group
-                                && (head.state.is_none() || *other_state == head.state)
-                        })
-                        .count(),
-                    status: *status,
-                    collapsed: head_collapsed,
-                });
-            }
-            if head_collapsed {
-                collapsed = true;
-                break;
-            }
+    for (index, (pane_id, group, status)) in agents.iter().enumerate() {
+        let head = GroupHead::group(*group);
+        let collapsed = folders.collapsed_groups.contains(&head.key());
+        let starts = index
+            .checked_sub(1)
+            .is_none_or(|previous| agents[previous].1 != *group);
+        if starts {
+            rows.push(AgentListRow::Group {
+                head,
+                count: agents.iter().filter(|(_, other, _)| other == group).count(),
+                status: *status,
+                collapsed,
+            });
         }
         if !collapsed {
             rows.push(AgentListRow::Agent {
                 pane_id: pane_id.clone(),
-                depth: u16::from(state.is_some()),
+                depth: 0,
             });
         }
     }
     rows
 }
 
-/// Every agent in the order the agents list shows it, collapsed folders
-/// included: the order agent numbers and next/previous agent follow.
+/// Every agent in the order the sidebar shows it: those at its top, then the
+/// list's, collapsed folders included. The order agent numbers and
+/// next/previous agent follow.
 pub(super) fn agent_panel_order(
     snapshot: &ClientShellSnapshot,
     folders: &SidebarFolders,
     view: AgentPanelSortConfig,
 ) -> Vec<String> {
-    match view {
-        AgentPanelSortConfig::Priority => priority_agent_order(snapshot),
+    let listed = match view {
+        AgentPanelSortConfig::Priority => without_top(snapshot, priority_agent_order(snapshot)),
         AgentPanelSortConfig::Directions | AgentPanelSortConfig::Layers => {
             super::agent_directions::label_group_order(snapshot, view)
         }
         AgentPanelSortConfig::Spaces => {
-            let order = super::agent_sidebar::ordered_agent_pane_ids(
-                snapshot,
-                AgentPanelSortConfig::Spaces,
-            );
-            agent_order_in_folders(snapshot, order, folders)
+            agent_order_in_folders(snapshot, listed_in_spaces_order(snapshot), folders)
         }
-    }
+    };
+    let mut order = super::agent_pins::top_agents(snapshot);
+    order.extend(listed);
+    order
 }
 
 /// The first row of the worktree group a workspace belongs to: the row a

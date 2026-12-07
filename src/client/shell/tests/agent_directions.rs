@@ -196,20 +196,28 @@ fn click(state: &mut ClientShellState, rect: Rect) {
 }
 
 #[test]
-fn directions_view_pins_the_head_and_groups_agents_above_the_spaces() {
+fn the_head_stands_at_the_top_of_the_sidebar_above_the_agents_and_spaces() {
     let mut state = directions_state();
     let lines = sidebar_lines(&mut state);
+    let frame = state.compose(SIZE.0, SIZE.1).expect("sidebar frame");
     let text = lines.join("\n");
 
-    assert!(lines[0].starts_with(" agents"), "{text}");
-    assert!(lines[0].ends_with("directions"), "{text}");
-    assert!(lines[0].contains("1 wait"), "{text}");
-    // The line under the title is the logins' limits, empty without insight;
-    // the pinned head follows it.
+    // The head, its name bold in the accent colour, under it a rule.
     assert!(
-        lines[2].contains("Head") && lines[2].contains("head"),
+        lines[0].contains("Head") && lines[0].contains("head"),
         "{text}"
     );
+    let name = &frame.cells[column_of(&lines[0], "Head")];
+    assert_eq!(
+        name.fg,
+        crate::protocol::color_to_u32(state.config.palette.accent)
+    );
+    assert_ne!(name.modifier & ratatui::style::Modifier::BOLD.bits(), 0);
+    assert!(is_rule(&lines[1]), "{text}");
+
+    assert!(lines[2].starts_with(" agents"), "{text}");
+    assert!(lines[2].ends_with("directions"), "{text}");
+    assert!(lines[2].contains("1 wait"), "{text}");
 
     let ops = line_of(&lines, "▾ ops");
     let daily = line_of(&lines, "▾ daily");
@@ -231,7 +239,13 @@ fn directions_view_pins_the_head_and_groups_agents_above_the_spaces() {
         "{text}"
     );
 
-    // Pinned first; in thex the working agent comes before the idle lead.
+    // The head leaves its group; in thex the working agent comes before the
+    // idle lead.
+    assert_eq!(
+        lines.iter().filter(|line| line.contains("Head")).count(),
+        1,
+        "{text}"
+    );
     assert_eq!(
         shown_agents(&state),
         ["w4:p1", "w3:p1", "w1:p1", "w2:p1", "w5:p1"]
@@ -242,7 +256,6 @@ fn directions_view_pins_the_head_and_groups_agents_above_the_spaces() {
         ["w4:p1", "w3:p1", "w1:p1", "w2:p1", "w5:p1"]
     );
 }
-
 #[test]
 fn a_click_on_a_group_head_folds_it() {
     let mut state = directions_state();
@@ -417,7 +430,9 @@ fn by_default_the_directions_view_keeps_the_spaces_on_top() {
     let lines = sidebar_lines(&mut state);
     let text = lines.join("\n");
 
-    assert!(lines[0].contains("spaces"), "{text}");
+    // Under the head at the top of the sidebar.
+    assert!(lines[0].contains("Head"), "{text}");
+    assert!(lines[2].contains("spaces"), "{text}");
     assert!(!text.contains("▾ spaces"), "{text}");
     assert_eq!(state.hits.spaces_fold_toggle, Rect::default());
     let agents = lines
@@ -429,13 +444,45 @@ fn by_default_the_directions_view_keeps_the_spaces_on_top() {
         (state.hits.sidebar_section_divider.y as usize) < agents,
         "{text}"
     );
-    // The view by labels itself is unchanged: the pinned head, then groups.
-    assert!(lines[agents + 2].contains("Head"), "{text}");
-    assert!(agents + 2 < line_of(&lines, "▾ ops"), "{text}");
+    // The view by labels itself is unchanged: the groups under the title.
+    assert!(lines[agents + 2].contains("▾ ops"), "{text}");
+}
+#[test]
+fn the_top_gives_each_login_with_a_live_agent_a_line_above_the_head() {
+    let mut config = directions_config();
+    config.agents_above_spaces = true;
+    let mut state = state_with(agents_with_logins(), config);
+    let lines = sidebar_lines(&mut state);
+    let frame = state.compose(SIZE.0, SIZE.1).expect("sidebar frame");
+    let text = lines.join("\n");
+
+    let logins = lines[0..3]
+        .iter()
+        .map(|line| line.split_whitespace().next().unwrap_or_default())
+        .collect::<Vec<_>>();
+    assert_eq!(logins, ["claude", "cc", "cc-2"], "{text}");
+    assert!(
+        lines[0].contains("5h 35%") && lines[0].contains("нед 12%"),
+        "{text}"
+    );
+    assert!(lines[1].contains("5h – · нед –"), "{text}");
+    assert!(!text.contains("per "), "{text}");
+    assert!(is_rule(&lines[3]), "{text}");
+    assert!(lines[4].contains("Head"), "{text}");
+    assert!(is_rule(&lines[5]), "{text}");
+    assert!(lines[6].starts_with(" agents"), "{text}");
+
+    let palette = &state.config.palette;
+    let color_of = |row: usize, needle: &str| {
+        frame.cells[row * frame.width as usize + column_of(&lines[row], needle)].fg
+    };
+    let packed = crate::protocol::color_to_u32;
+    assert_eq!(color_of(0, "35%"), packed(palette.text));
+    assert_eq!(color_of(2, "96%"), packed(palette.red));
+    assert_eq!(color_of(2, "81%"), packed(palette.peach));
 }
 
-#[test]
-fn the_header_gives_each_login_with_a_live_agent_a_line() {
+fn agents_with_logins() -> Vec<crate::protocol::ClientShellAgent> {
     let resets_at = crate::pane_todo::unix_now() + 3_600;
     let logins = format!(
         r#"[{{"login":"claude-cc-2","agents":1,"five_hour_percent":96,"five_hour_resets_at":{resets_at},"week_percent":81}},{{"login":"claude","agents":2,"five_hour_percent":35,"five_hour_resets_at":{resets_at},"week_percent":12}},{{"login":"claude-per","agents":0,"five_hour_percent":50}},{{"login":"claude-cc","agents":1}}]"#
@@ -447,40 +494,350 @@ fn the_header_gives_each_login_with_a_live_agent_a_line() {
             logins.clone(),
         ));
     }
+    agents
+}
+
+fn pin(agent: &mut crate::protocol::ClientShellAgent, order: u64) {
+    agent
+        .tokens
+        .push((crate::agent_pin::PIN_TOKEN.to_owned(), order.to_string()));
+}
+
+fn is_rule(line: &str) -> bool {
+    !line.is_empty() && line.chars().all(|c| c == '─')
+}
+
+fn column_of(line: &str, needle: &str) -> usize {
+    line.find(needle)
+        .map(|byte| line[..byte].chars().count())
+        .unwrap_or_else(|| panic!("{needle:?} in {line:?}"))
+}
+
+fn press(state: &mut ClientShellState, action: crate::input::KeybindAction) -> ClientShellInput {
+    let mut outcome = ClientShellInput::default();
+    state.record_binding(crate::input::KeybindMatch::Action(action), &mut outcome);
+    outcome
+}
+
+fn requested(outcome: &ClientShellInput) -> Vec<crate::api::schema::Method> {
+    outcome
+        .actions
+        .iter()
+        .filter_map(|action| match action {
+            ClientShellAction::Endpoint { request, .. } => Some(request.method.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn focused_by(outcome: &ClientShellInput) -> Vec<String> {
+    requested(outcome)
+        .into_iter()
+        .filter_map(|method| match method {
+            crate::api::schema::Method::PaneFocus(target) => Some(target.pane_id),
+            _ => None,
+        })
+        .collect()
+}
+
+fn pin_set(outcome: &ClientShellInput) -> (String, bool, i32) {
+    match &requested(outcome)[..] {
+        [crate::api::schema::Method::AgentPinSet(params)] => {
+            (params.target.clone(), params.pinned, params.move_by)
+        }
+        other => panic!("expected one agent.pin.set, got {other:?}"),
+    }
+}
+
+fn agent_rect(state: &ClientShellState, pane_id: &str) -> Rect {
+    state
+        .hits
+        .agents
+        .iter()
+        .find(|(_, candidate)| candidate == pane_id)
+        .map(|(rect, _)| *rect)
+        .unwrap_or_else(|| panic!("{pane_id} row"))
+}
+
+fn left_click(state: &mut ClientShellState, rect: Rect) -> ClientShellInput {
+    let mut outcome = ClientShellInput::default();
+    for kind in [
+        MouseEventKind::Down(MouseButton::Left),
+        MouseEventKind::Up(MouseButton::Left),
+    ] {
+        let step =
+            state.handle_raw_events(vec![RawInputEvent::Mouse(crossterm::event::MouseEvent {
+                kind,
+                column: rect.x + 2,
+                row: rect.y,
+                modifiers: KeyModifiers::empty(),
+            })]);
+        outcome.actions.extend(step.actions);
+    }
+    outcome
+}
+
+fn menu_actions(state: &ClientShellState) -> Vec<ClientContextMenuAction> {
+    match state.overlay.as_ref() {
+        Some(ClientShellOverlay::ContextMenu(menu)) => {
+            menu.items().iter().map(|item| item.action).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn choose(state: &mut ClientShellState, action: ClientContextMenuAction) -> ClientShellInput {
+    let index = menu_actions(state)
+        .iter()
+        .position(|candidate| *candidate == action)
+        .unwrap_or_else(|| panic!("{action:?} in {:?}", menu_actions(state)));
+    state.compose(SIZE.0, SIZE.1).expect("context menu frame");
+    let row = state.hits.context_menu_rows[index].0;
+    state.handle_raw_events(vec![RawInputEvent::Mouse(crossterm::event::MouseEvent {
+        kind: MouseEventKind::Down(MouseButton::Left),
+        column: row.x + 1,
+        row: row.y,
+        modifiers: KeyModifiers::empty(),
+    })])
+}
+
+#[test]
+fn pinned_agents_stand_under_the_head_in_their_order_and_leave_the_list_in_every_view() {
+    for view in [
+        AgentPanelSortConfig::Spaces,
+        AgentPanelSortConfig::Priority,
+        AgentPanelSortConfig::Directions,
+        AgentPanelSortConfig::Layers,
+    ] {
+        let mut agents = direction_agents();
+        pin(&mut agents[4], 1);
+        pin(&mut agents[0], 2);
+        let mut config = ClientShellConfig::from_config(&Config::default());
+        config.agent_panel_sort = view;
+        let mut state = state_with(agents, config);
+        let lines = sidebar_lines(&mut state);
+        let text = lines.join("\n");
+
+        assert!(lines[0].contains("Head"), "{view:?}\n{text}");
+        assert!(is_rule(&lines[1]), "{view:?}\n{text}");
+        assert!(lines[2].contains("claude"), "{view:?}\n{text}");
+        assert!(lines[3].contains("coder"), "{view:?}\n{text}");
+        assert!(is_rule(&lines[4]), "{view:?}\n{text}");
+        assert!(lines[5].contains("spaces"), "{view:?}\n{text}");
+
+        let shown = shown_agents(&state);
+        assert_eq!(shown[..3], ["w4:p1", "w5:p1", "w1:p1"], "{view:?}\n{text}");
+        for pane_id in ["w4:p1", "w5:p1", "w1:p1"] {
+            assert_eq!(
+                shown.iter().filter(|shown| *shown == pane_id).count(),
+                1,
+                "{pane_id} in {view:?}\n{text}"
+            );
+        }
+        let snapshot = state.snapshot.clone().unwrap();
+        let order = state.sidebar_agent_order(&snapshot);
+        assert_eq!(order[..3], ["w4:p1", "w5:p1", "w1:p1"], "{view:?}");
+        let mut sorted = order.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted.len(), 5, "{view:?}: {order:?}");
+    }
+}
+
+#[test]
+fn the_top_shows_only_the_parts_it_has() {
+    let config = || ClientShellConfig::from_config(&Config::default());
+    let mut agents = vec![
+        labelled("w1", AgentStatus::Idle, &[]),
+        labelled("w2", AgentStatus::Working, &[("name", "coder")]),
+    ];
+    pin(&mut agents[1], 1);
+    let mut state = state_with(agents, config());
+    let lines = sidebar_lines(&mut state);
+    let text = lines.join("\n");
+    assert!(lines[0].contains("coder"), "{text}");
+    assert!(is_rule(&lines[1]), "{text}");
+    assert!(lines[2].contains("spaces"), "{text}");
+
+    let mut state = state_with(vec![labelled("w1", AgentStatus::Idle, &[])], config());
+    let lines = sidebar_lines(&mut state);
+    assert!(lines[0].contains("spaces"), "{}", lines.join("\n"));
+}
+
+#[test]
+fn clicks_and_agent_keys_reach_the_agents_at_the_top() {
+    let mut agents = direction_agents();
+    pin(&mut agents[4], 1);
+    let mut state = state_with(agents, directions_config());
+    sidebar_lines(&mut state);
+
+    let pinned = agent_rect(&state, "w5:p1");
+    assert_eq!(pinned.y, 2);
+    let outcome = left_click(&mut state, pinned);
+    assert_eq!(focused_by(&outcome), ["w5:p1"]);
+
+    let outcome = press(&mut state, crate::input::KeybindAction::FocusAgent(0));
+    assert_eq!(focused_by(&outcome), ["w4:p1"]);
+    let outcome = press(&mut state, crate::input::KeybindAction::FocusAgent(1));
+    assert_eq!(focused_by(&outcome), ["w5:p1"]);
+    // From the focused w1, inside thex, "previous" walks up the list and
+    // "next" past its end wraps round to the head.
+    let outcome = press(&mut state, crate::input::KeybindAction::PreviousAgent);
+    assert_eq!(focused_by(&outcome), ["w3:p1"]);
+    let mut snapshot = state.snapshot.clone().unwrap();
+    snapshot.focused_pane_id = Some("w2:p1".into());
+    state.set_snapshot(snapshot);
+    let outcome = press(&mut state, crate::input::KeybindAction::NextAgent);
+    assert_eq!(focused_by(&outcome), ["w4:p1"]);
+}
+
+#[test]
+fn the_pin_key_pins_the_focused_agent_and_unpins_a_pinned_one() {
+    let mut state = state_with(direction_agents(), directions_config());
+    state.set_endpoint_methods(Some(vec![
+        "pane.focus".to_owned(),
+        "agent.pin.set".to_owned(),
+    ]));
+    let outcome = press(&mut state, crate::input::KeybindAction::ToggleAgentPin);
+    assert_eq!(pin_set(&outcome), ("w1:p1".to_owned(), true, 0));
+
+    let mut snapshot = state.snapshot.clone().unwrap();
+    pin(&mut snapshot.agents[0], 1);
+    state.set_snapshot(snapshot);
+    let outcome = press(&mut state, crate::input::KeybindAction::ToggleAgentPin);
+    assert_eq!(pin_set(&outcome), ("w1:p1".to_owned(), false, 0));
+
+    let keys = crate::config::Config::default().keys;
+    assert_eq!(
+        keys.toggle_agent_pin,
+        crate::config::BindingConfig::one("prefix+shift+a")
+    );
+}
+
+#[test]
+fn an_agent_row_menu_pins_unpins_and_moves_pins() {
+    let mut agents = direction_agents();
+    pin(&mut agents[4], 1);
+    pin(&mut agents[0], 2);
+    pin(&mut agents[2], 3);
+    let mut state = state_with(agents, directions_config());
+    state.set_endpoint_methods(Some(vec![
+        "pane.focus".to_owned(),
+        "pane.todo.set".to_owned(),
+        "agent.pin.set".to_owned(),
+    ]));
+    sidebar_lines(&mut state);
+    let menu_of = |state: &mut ClientShellState, pane_id: &str| {
+        state.overlay = None;
+        sidebar_lines(state);
+        let rect = agent_rect(state, pane_id);
+        state.handle_raw_events(vec![RawInputEvent::Mouse(crossterm::event::MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Right),
+            column: rect.x + 2,
+            row: rect.y,
+            modifiers: KeyModifiers::empty(),
+        })]);
+        menu_actions(state)
+    };
+    use ClientContextMenuAction as Action;
+
+    let middle = menu_of(&mut state, "w1:p1");
+    assert!(
+        [Action::Unpin, Action::MovePinUp, Action::MovePinDown]
+            .iter()
+            .all(|action| middle.contains(action)),
+        "{middle:?}"
+    );
+    assert!(!middle.contains(&Action::Pin), "{middle:?}");
+    assert_eq!(
+        pin_set(&choose(&mut state, Action::MovePinUp)),
+        ("w1:p1".to_owned(), true, -1)
+    );
+
+    let first = menu_of(&mut state, "w5:p1");
+    assert!(
+        first.contains(&Action::MovePinDown) && !first.contains(&Action::MovePinUp),
+        "{first:?}"
+    );
+    assert_eq!(
+        pin_set(&choose(&mut state, Action::Unpin)),
+        ("w5:p1".to_owned(), false, 0)
+    );
+
+    let unpinned = menu_of(&mut state, "w2:p1");
+    assert!(unpinned.contains(&Action::Pin), "{unpinned:?}");
+    assert_eq!(
+        pin_set(&choose(&mut state, Action::Pin)),
+        ("w2:p1".to_owned(), true, 0)
+    );
+}
+
+#[test]
+fn agents_held_by_a_limit_count_apart_on_group_heads_and_the_title() {
+    let mut agents = direction_agents();
+    agents[0].agent_status = AgentStatus::Done;
+    agents[0].tokens.push((
+        crate::agent_insight::LIMIT_TOKEN.to_owned(),
+        (crate::pane_todo::unix_now() + 3_600).to_string(),
+    ));
     let mut config = directions_config();
     config.agents_above_spaces = true;
     let mut state = state_with(agents, config);
+    state.sidebar_width = 36;
     let lines = sidebar_lines(&mut state);
-    let frame = state.compose(SIZE.0, SIZE.1).expect("sidebar frame");
     let text = lines.join("\n");
 
-    let logins = lines[1..4]
-        .iter()
-        .map(|line| line.split_whitespace().next().unwrap_or_default())
-        .collect::<Vec<_>>();
-    assert_eq!(logins, ["claude", "cc", "cc-2"], "{text}");
-    assert!(
-        lines[1].contains("5h 35%") && lines[1].contains("нед 12%"),
-        "{text}"
-    );
-    assert!(lines[2].contains("5h – · нед –"), "{text}");
-    assert!(!text.contains("per "), "{text}");
-    assert!(lines[4].contains("Head"), "{text}");
-
-    let palette = &state.config.palette;
-    let color_of = |row: usize, needle: &str| {
-        let column = lines[row]
-            .find(needle)
-            .map(|byte| lines[row][..byte].chars().count())
-            .unwrap_or_else(|| panic!("{needle:?} in {:?}", lines[row]));
-        frame.cells[row * frame.width as usize + column].fg
-    };
-    let packed = crate::protocol::color_to_u32;
-    assert_eq!(color_of(1, "35%"), packed(palette.text));
-    assert_eq!(color_of(3, "96%"), packed(palette.red));
-    assert_eq!(color_of(3, "81%"), packed(palette.peach));
+    let title = &lines[line_of(&lines, " agents")];
+    assert!(title.contains("1 wait") && title.contains("1⏸"), "{text}");
+    let thex = &lines[line_of(&lines, "▾ thex")];
+    assert!(thex.contains("1⏸") && thex.contains("1○"), "{thex:?}");
+    assert!(!thex.contains('●'), "{thex:?}");
 }
 
+#[test]
+fn the_top_fits_sidebars_36_and_42_wide() {
+    for width in [36u16, 42] {
+        let mut agents = agents_with_logins();
+        for (agent, login) in agents.iter_mut().zip([
+            "claude",
+            "claude-cc",
+            "claude-cc-2",
+            "claude-cc-2",
+            "claude",
+        ]) {
+            agent.tokens.extend([
+                (
+                    crate::agent_insight::LOGIN_TOKEN.to_owned(),
+                    login.to_owned(),
+                ),
+                (
+                    crate::agent_insight::CONTEXT_TOKEN.to_owned(),
+                    "308000".to_owned(),
+                ),
+            ]);
+        }
+        pin(&mut agents[1], 1);
+        pin(&mut agents[0], 2);
+        let mut config = directions_config();
+        config.sidebar_max_width = width;
+        let mut state = state_with(agents, config);
+        state.sidebar_width = width;
+        let lines = sidebar_lines(&mut state);
+        let text = lines.join("\n");
+
+        let rule = "─".repeat(usize::from(width) - 1);
+        for row in [3, 5, 8] {
+            assert_eq!(lines[row], rule, "{width}\n{text}");
+        }
+        assert!(lines[4].contains("Head"), "{width}\n{text}");
+        assert!(lines[6].contains("thex-he"), "{width}\n{text}");
+        assert!(lines[7].contains("coder"), "{width}\n{text}");
+        for row in [4, 6, 7] {
+            assert!(lines[row].ends_with(" 308k"), "{width}\n{text}");
+        }
+        assert!(lines[9].contains("spaces"), "{width}\n{text}");
+    }
+}
 #[test]
 fn a_right_aligned_count_keeps_a_space_before_it_at_width_36() {
     let insight = |agent: &mut crate::protocol::ClientShellAgent, login: &str| {

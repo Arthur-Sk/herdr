@@ -151,7 +151,7 @@ fn in_an_hour() -> String {
 }
 
 #[test]
-fn asking_and_limited_agents_get_groups_of_their_own_inside_todo_too() {
+fn asking_and_limited_agents_get_groups_of_their_own_with_or_without_a_todo_mark() {
     let limit = in_an_hour();
     let mut state = state_with(vec![
         claude(1, AgentStatus::Idle, &[(insight::QUESTION_TOKEN, "1")]),
@@ -176,20 +176,14 @@ fn asking_and_limited_agents_get_groups_of_their_own_inside_todo_too() {
             .position(|line| line.contains(needle))
             .unwrap_or_else(|| panic!("{needle} in\n{text}"))
     };
-    let heads = [
-        "todo 1",
-        "question 1",
-        "question 2",
-        "limit 1",
-        "working 1",
-        "idle 1",
-    ]
-    .map(line_of);
+    let heads = ["question 3", "limit 1", "working 1", "idle 1"].map(line_of);
     assert!(heads.is_sorted(), "{heads:?}\n{text}");
-    // Blocked before a seen question; the limit's reset time on its row.
+    assert!(!text.contains("todo"), "{text}");
+    // Blocked before a seen question, the TODO mark only colouring its row;
+    // the limit's reset time on its row.
     assert_eq!(
         shown_agents(&state),
-        ["pane_5", "pane_4", "pane_1", "pane_2", "pane_3", "pane_6"]
+        ["pane_4", "pane_5", "pane_1", "pane_2", "pane_3", "pane_6"]
     );
     let row_text = |pane_id: &str| {
         let (rect, _) = state

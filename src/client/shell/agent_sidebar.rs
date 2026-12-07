@@ -19,6 +19,8 @@ pub(super) struct AgentRow {
     pub(super) todo: Option<AgentRowTodo>,
     /// What the server read from a Claude agent's transcript.
     pub(super) insight: super::agent_insight_view::AgentInsightView,
+    /// The head at the top of the sidebar: its name in the accent colour.
+    pub(super) head: bool,
 }
 
 pub(super) struct AgentRowTodo {
@@ -127,6 +129,7 @@ enum AgentPanelRow {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct FolderCountColumns {
     waiting: u16,
+    limited: u16,
     working: u16,
     total: u16,
 }
@@ -144,6 +147,7 @@ impl FolderCountColumns {
             .into_iter()
             .fold(Self::default(), |columns, folder| Self {
                 waiting: columns.waiting.max(digits(folder.waiting)),
+                limited: columns.limited.max(digits(folder.limited)),
                 working: columns.working.max(digits(folder.working)),
                 total: columns.total.max(digits(folder.count)),
             })
@@ -151,7 +155,7 @@ impl FolderCountColumns {
 
     fn width(self) -> u16 {
         let field = |digits: u16| if digits == 0 { 0 } else { digits + 2 };
-        field(self.waiting) + field(self.working) + self.total
+        field(self.waiting) + field(self.limited) + field(self.working) + self.total
     }
 }
 
@@ -202,9 +206,7 @@ pub(super) fn render_agent_panel(
             );
         }
     }
-    // The title and the line under it, which the views by labels give to
-    // the logins' limits, one line per login.
-    let mut body_y = title_y.saturating_add(2).min(area.bottom());
+    let body_y = title_y.saturating_add(2).min(area.bottom());
     if by_labels {
         let label_width = view_label.map_or(0, |label| display_width(label) as u16);
         let summary = Rect {
@@ -212,27 +214,6 @@ pub(super) fn render_agent_panel(
             ..title
         };
         render_waiting_summary(buffer, summary, snapshot, config);
-        let limits_y = title_y.saturating_add(1).min(area.bottom());
-        let limits_height = (area.bottom() - limits_y)
-            .saturating_sub(MIN_LIST_ROWS_UNDER_LIMITS)
-            .max(1)
-            .min(area.bottom() - limits_y);
-        let limit_lines = super::login_limits::render_login_limits(
-            buffer,
-            Rect::new(area.x, limits_y, area.width, limits_height),
-            snapshot,
-            config,
-        );
-        body_y = limits_y
-            .saturating_add(limit_lines.max(1))
-            .min(area.bottom());
-        body_y += super::agent_pins::render_pinned(
-            buffer,
-            Rect::new(area.x, body_y, area.width, area.bottom() - body_y),
-            snapshot,
-            config,
-            hits,
-        );
     }
     let body = Rect::new(area.x, body_y, area.width, area.bottom() - body_y);
 
@@ -349,9 +330,6 @@ pub(super) fn render_agent_panel(
     );
 }
 
-/// The rows the agents list keeps under the logins' limits.
-const MIN_LIST_ROWS_UNDER_LIMITS: u16 = 3;
-
 /// What the agents header calls a view of the list with folders.
 fn agent_view_label(sort: crate::config::AgentPanelSortConfig) -> &'static str {
     match sort {
@@ -363,8 +341,8 @@ fn agent_view_label(sort: crate::config::AgentPanelSortConfig) -> &'static str {
 }
 
 /// After the agents title, within `line`: how many agents wait for the person
-/// ("3 wait", coloured by the most urgent) and, where there is room, how many
-/// work ("4●").
+/// ("3 wait", coloured by the most urgent) and, where there is room, how many a
+/// usage limit holds ("2⏸") and how many work ("4●").
 fn render_waiting_summary(
     buffer: &mut Buffer,
     line: Rect,
@@ -372,19 +350,26 @@ fn render_waiting_summary(
     config: &ClientShellConfig,
 ) {
     use super::agent_directions::Standing;
+    use super::folders::AgentGroup;
+    use crate::api::schema::AgentStatus;
 
     let palette = &config.palette;
     let mut needs_you = 0;
+    let mut limited = 0;
     let mut working = 0;
-    let mut most_urgent: Option<crate::api::schema::AgentStatus> = None;
+    let mut most_urgent: Option<AgentStatus> = None;
     for agent in &snapshot.agents {
+        if AgentGroup::of_agent(agent) == AgentGroup::Limit {
+            limited += 1;
+            continue;
+        }
         match Standing::of(agent) {
             Standing::NeedsYou => {
                 needs_you += 1;
                 let status = if super::agent_insight_view::Attention::of(agent)
                     == super::agent_insight_view::Attention::Question
                 {
-                    crate::api::schema::AgentStatus::Blocked
+                    AgentStatus::Blocked
                 } else {
                     agent.agent_status
                 };
@@ -398,22 +383,24 @@ fn render_waiting_summary(
             Standing::Idle | Standing::Other => {}
         }
     }
+    let waiting_color = status_color(most_urgent.unwrap_or(AgentStatus::Done), palette);
     let mut x = line.x + 8;
-    for (count, status) in [
+    for (text, color) in [
+        (format!("{needs_you} wait"), waiting_color, needs_you),
+        (format!("{limited}{LIMIT_ICON}"), palette.peach, limited),
         (
-            needs_you,
-            most_urgent.unwrap_or(crate::api::schema::AgentStatus::Done),
+            format!(
+                "{working}{}",
+                status_icon(AgentStatus::Working, config.status_indicators)
+            ),
+            status_color(AgentStatus::Working, palette),
+            working,
         ),
-        (working, crate::api::schema::AgentStatus::Working),
-    ] {
-        if count == 0 {
-            continue;
-        }
-        let text = if status == crate::api::schema::AgentStatus::Working {
-            format!("{count}{}", status_icon(status, config.status_indicators))
-        } else {
-            format!("{count} wait")
-        };
+    ]
+    .into_iter()
+    .filter(|(_, _, count)| *count > 0)
+    .map(|(text, color, _)| (text, color))
+    {
         let width = display_width(&text) as u16;
         if x + width > line.right() {
             return;
@@ -424,18 +411,16 @@ fn render_waiting_summary(
             line.y,
             width,
             &text,
-            Style::default()
-                .fg(status_color(status, palette))
-                .add_modifier(Modifier::BOLD),
+            Style::default().fg(color).add_modifier(Modifier::BOLD),
         );
         x += width + 1;
     }
 }
 
 /// The widths of the counts on group heads in the views by labels, so they
-/// stand in columns: needing the person, working, idle.
+/// stand in columns: needing the person, held by a limit, working, idle.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct DirectionCountColumns([u16; 3]);
+struct DirectionCountColumns([u16; 4]);
 
 impl DirectionCountColumns {
     fn of<'a>(heads: impl IntoIterator<Item = &'a super::agent_directions::DirectionRow>) -> Self {
@@ -451,8 +436,9 @@ impl DirectionCountColumns {
             .fold(Self::default(), |Self(widths), head| {
                 Self([
                     widths[0].max(digits(head.needs_you)),
-                    widths[1].max(digits(head.working)),
-                    widths[2].max(digits(head.idle)),
+                    widths[1].max(digits(head.limited)),
+                    widths[2].max(digits(head.working)),
+                    widths[3].max(digits(head.idle)),
                 ])
             })
     }
@@ -465,8 +451,30 @@ impl DirectionCountColumns {
     }
 }
 
+/// A count in a column `digits` wide with its mark and the blank after it;
+/// blanks alone for none.
+fn count_field(count: usize, digits: u16, icon: &str) -> String {
+    if count == 0 {
+        " ".repeat(usize::from(digits) + 2)
+    } else {
+        format!("{count:>width$}{icon} ", width = usize::from(digits))
+    }
+}
+
+/// The mark and colour of a state's count.
+fn status_mark(
+    status: crate::api::schema::AgentStatus,
+    config: &ClientShellConfig,
+) -> (&'static str, ratatui::style::Color) {
+    (
+        status_icon(status, config.status_indicators),
+        status_color(status, &config.palette),
+    )
+}
+
 /// A group head in the views by labels: ▾/▸, the group's name, and on the
-/// right how many agents inside need the person, work and idle.
+/// right how many agents inside need the person, are held by a limit, work and
+/// idle.
 fn render_direction_row(
     buffer: &mut Buffer,
     rect: Rect,
@@ -510,10 +518,11 @@ fn render_direction_row(
     put_text(buffer, x + 2, rect.y, name_width, &head.label, name_style);
     if right_width + 7 <= rect.width {
         let mut right_x = rect.right().saturating_sub(right_width + 1);
-        for ((count, status), digits) in [
-            (head.needs_you, head.needs_status),
-            (head.working, AgentStatus::Working),
-            (head.idle, AgentStatus::Idle),
+        for ((count, (icon, color)), digits) in [
+            (head.needs_you, status_mark(head.needs_status, config)),
+            (head.limited, (LIMIT_ICON, palette.peach)),
+            (head.working, status_mark(AgentStatus::Working, config)),
+            (head.idle, status_mark(AgentStatus::Idle, config)),
         ]
         .into_iter()
         .zip(columns.0)
@@ -521,15 +530,7 @@ fn render_direction_row(
             if digits == 0 {
                 continue;
             }
-            let text = if count == 0 {
-                " ".repeat(usize::from(digits) + 2)
-            } else {
-                format!(
-                    "{count:>width$}{} ",
-                    status_icon(status, config.status_indicators),
-                    width = usize::from(digits)
-                )
-            };
+            let text = count_field(count, digits, icon);
             let width = display_width(&text) as u16;
             put_text(
                 buffer,
@@ -537,7 +538,7 @@ fn render_direction_row(
                 rect.y,
                 width,
                 &text,
-                Style::default().fg(status_color(status, palette)),
+                Style::default().fg(color),
             );
             right_x += width;
         }
@@ -557,8 +558,7 @@ fn render_direction_row(
 }
 
 /// The head of a priority group: "● done 5", coloured by its most urgent
-/// state, with a rule to the edge. A state inside TODO gets a smaller head,
-/// indented under the TODO one.
+/// state, with a rule to the edge.
 fn render_group_row(
     buffer: &mut Buffer,
     rect: Rect,
@@ -569,9 +569,7 @@ fn render_group_row(
     config: &ClientShellConfig,
 ) {
     let palette = &config.palette;
-    let inner = head.state.is_some();
-    let (icon, color) = match head.state.unwrap_or(head.group) {
-        super::folders::AgentGroup::Todo => ("▌", palette.mauve),
+    let (icon, color) = match head.group {
         super::folders::AgentGroup::Question => (QUESTION_ICON, palette.red),
         super::folders::AgentGroup::Limit => (LIMIT_ICON, palette.peach),
         super::folders::AgentGroup::Closed => (CLOSED_ICON, palette.overlay0),
@@ -581,24 +579,18 @@ fn render_group_row(
         ),
     };
     let label = format!(
-        "{} {} {icon} {} {count} ",
-        if inner { "  " } else { "" },
+        " {} {icon} {} {count} ",
         if collapsed { "▸" } else { "▾" },
         head.label()
     );
     let width = display_width(&label).min(rect.width as usize) as u16;
-    let style = Style::default().fg(color);
     put_text(
         buffer,
         rect.x,
         rect.y,
         width,
         &label,
-        if inner {
-            style
-        } else {
-            style.add_modifier(Modifier::BOLD)
-        },
+        Style::default().fg(color).add_modifier(Modifier::BOLD),
     );
     let rule = rect.width.saturating_sub(width + 1);
     put_text(
@@ -640,29 +632,30 @@ pub(super) fn render_folder_row(
         .min(rect.width.saturating_sub(4));
     // What waits and what works inside, in columns shared by the list, so a
     // folder shows it even collapsed.
-    let working_status = crate::api::schema::AgentStatus::Working;
-    let field = |count: usize, digits: u16, status| {
-        let text = if count == 0 {
-            " ".repeat(usize::from(digits) + 2)
-        } else {
-            format!(
-                "{count:>width$}{} ",
-                status_icon(status, config.status_indicators),
-                width = usize::from(digits)
-            )
-        };
-        (text, Style::default().fg(status_color(status, palette)))
+    let field = |count: usize, digits: u16, (icon, color): (&str, ratatui::style::Color)| {
+        (count_field(count, digits, icon), Style::default().fg(color))
     };
     let mut right = Vec::<(String, Style)>::new();
     if columns.waiting > 0 {
         right.push(field(
             folder.waiting,
             columns.waiting,
-            folder.waiting_status,
+            status_mark(folder.waiting_status, config),
+        ));
+    }
+    if columns.limited > 0 {
+        right.push(field(
+            folder.limited,
+            columns.limited,
+            (LIMIT_ICON, palette.peach),
         ));
     }
     if columns.working > 0 {
-        right.push(field(folder.working, columns.working, working_status));
+        right.push(field(
+            folder.working,
+            columns.working,
+            status_mark(crate::api::schema::AgentStatus::Working, config),
+        ));
     }
     if columns.total > 0 {
         right.push((
@@ -1027,6 +1020,7 @@ pub(super) fn agent_row(
         rows,
         todo: agent_todo(agent),
         insight: super::agent_insight_view::AgentInsightView::of(agent),
+        head: false,
     })
 }
 
@@ -1059,7 +1053,11 @@ pub(super) fn render_agent_row_at(
     } else {
         Style::default()
     };
-    let name_style = if row.focused {
+    let name_style = if row.head {
+        Style::default()
+            .fg(palette.accent)
+            .add_modifier(Modifier::BOLD)
+    } else if row.focused {
         Style::default()
             .fg(palette.text)
             .add_modifier(Modifier::BOLD)

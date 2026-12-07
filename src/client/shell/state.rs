@@ -110,6 +110,8 @@ pub(super) struct ShellHitMap {
     pub(super) agent_max_scroll: usize,
     pub(super) agent_sort_toggle: Rect,
     pub(super) sidebar_divider: Rect,
+    /// The part of the sidebar the spaces and the agents share, under its top.
+    pub(super) sidebar_sections: Rect,
     pub(super) sidebar_section_divider: Rect,
     pub(super) sidebar_toggle: Rect,
     pub(super) new_workspace: Rect,
@@ -624,6 +626,10 @@ pub(super) enum ClientContextMenuAction {
     MarkTodoDone,
     RemindMe,
     CancelReminder,
+    Pin,
+    Unpin,
+    MovePinUp,
+    MovePinDown,
     MoveToFolder,
     FollowSpaceFolder,
     NewFolder,
@@ -704,6 +710,15 @@ pub(super) enum FolderItem {
 pub(super) struct PaneTodoMenu {
     pub(super) marked: bool,
     pub(super) reminder: bool,
+    /// Its pin, when the server offers `agent.pin.set` too.
+    pub(super) pin: Option<PinMenu>,
+}
+
+/// Where an agent's pin stands among the pinned agents.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PinMenu {
+    Unpinned,
+    Pinned { first: bool, last: bool },
 }
 
 #[derive(Debug)]

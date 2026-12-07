@@ -7152,7 +7152,7 @@
           ]
         },
         "AgentLabels": {
-          "description": "Display labels another program set on an agent's session (fork). Herdr\nonly shows them: the agents panel groups agents by `group` or `layer` and\nkeeps pinned ones above the list.",
+          "description": "Display labels another program set on an agent's session (fork). Herdr\nonly shows them: the agents panel groups agents by `group` or `layer`, and\nthe first agent whose labels pin it stands at the top of the sidebar as the\nhead.",
           "properties": {
             "group": {
               "description": "Where the agent files: up to four parts joined by \"/\", outermost first.",
@@ -7179,7 +7179,7 @@
               ]
             },
             "pinned": {
-              "description": "Kept above the agents list.",
+              "description": "The head: shown at the top of the sidebar.",
               "type": "boolean"
             },
             "role": {

@@ -1,7 +1,7 @@
 //! The views of the agents list that group agents by the labels their session
 //! carries (see `crate::agent_labels`): by `group` as a tree ("directions") or
-//! by `layer` ("layers"). Pinned agents stay out of the groups; they stand
-//! above the list (see `agent_pins`). Inside a group the agents that need the
+//! by `layer` ("layers"). The agents at the top of the sidebar stay out of the
+//! groups (see `agent_pins`). Inside a group the agents that need the
 //! person come first, then the working ones, then the idle ones; a lead comes
 //! first among agents in the same state. Agents without the label go last.
 
@@ -33,8 +33,10 @@ pub(super) struct DirectionRow {
     pub(super) label: String,
     pub(super) depth: u16,
     pub(super) collapsed: bool,
-    /// Agents anywhere inside that need the person: asking, held by a limit, done.
+    /// Agents anywhere inside that need the person: asking or done.
     pub(super) needs_you: usize,
+    /// Agents anywhere inside held by a usage limit or an expired login.
+    pub(super) limited: usize,
     pub(super) working: usize,
     pub(super) idle: usize,
     /// The most urgent state among those that need the person.
@@ -54,7 +56,7 @@ pub(super) enum Standing {
 
 impl Standing {
     pub(super) fn of(agent: &ClientShellAgent) -> Self {
-        match AgentGroup::of(agent.agent_status, false, Attention::of(agent)) {
+        match AgentGroup::of_agent(agent) {
             AgentGroup::Question | AgentGroup::Limit | AgentGroup::Done => Self::NeedsYou,
             AgentGroup::Working => Self::Working,
             AgentGroup::Idle => Self::Idle,
@@ -102,7 +104,7 @@ fn agent_rank(agent: &ClientShellAgent) -> (Standing, AgentGroup, u8, bool, Stri
     let labels = labels_of(agent);
     (
         Standing::of(agent),
-        AgentGroup::of(agent.agent_status, false, Attention::of(agent)),
+        AgentGroup::of_agent(agent),
         attention_rank(agent.agent_status),
         !labels.lead,
         labels.name.unwrap_or_default().to_lowercase(),
@@ -166,8 +168,9 @@ impl<'a> Node<'a> {
     }
 }
 
-/// The groups of a view, sorted, with the agents that are not pinned and
-/// match the filter; the group of agents without the label last.
+/// The groups of a view, sorted, with the agents that match the filter and do
+/// not stand at the top of the sidebar; the group of agents without the label
+/// last.
 fn groups<'a>(
     snapshot: &'a ClientShellSnapshot,
     view: AgentPanelSortConfig,
@@ -176,9 +179,9 @@ fn groups<'a>(
     let prefix = key_prefix(view);
     let mut root = Node::new(String::new(), prefix.to_owned());
     let mut unlabeled = Node::new(UNLABELED.to_owned(), format!("{prefix}~"));
-    let pinned = super::agent_pins::pinned_agents(snapshot);
+    let top = super::agent_pins::top_agents(snapshot);
     for agent in &snapshot.agents {
-        if pinned.contains(&agent.pane_id) {
+        if top.contains(&agent.pane_id) {
             continue;
         }
         let labels = labels_of(agent);
@@ -265,6 +268,7 @@ fn head_row(node: &Node<'_>, depth: u16, collapsed: bool) -> DirectionRow {
         depth,
         collapsed,
         needs_you: 0,
+        limited: 0,
         working: 0,
         idle: 0,
         needs_status: AgentStatus::Done,
@@ -274,6 +278,10 @@ fn head_row(node: &Node<'_>, depth: u16, collapsed: bool) -> DirectionRow {
     };
     let mut most_urgent: Option<AgentStatus> = None;
     for agent in agents {
+        if AgentGroup::of_agent(agent) == AgentGroup::Limit {
+            row.limited += 1;
+            continue;
+        }
         match Standing::of(agent) {
             Standing::NeedsYou => {
                 row.needs_you += 1;
@@ -297,13 +305,13 @@ fn head_row(node: &Node<'_>, depth: u16, collapsed: bool) -> DirectionRow {
     row
 }
 
-/// Every agent in the order a view shows it, folded groups included: pinned
-/// agents first. What agent numbers and next/previous agent follow.
+/// Every agent of the groups in the order a view shows it, folded groups
+/// included.
 pub(super) fn label_group_order(
     snapshot: &ClientShellSnapshot,
     view: AgentPanelSortConfig,
 ) -> Vec<String> {
-    let mut order = super::agent_pins::pinned_agents(snapshot);
+    let mut order = Vec::new();
     for group in groups(snapshot, view, &SidebarFilter::default()) {
         push_order(&group, &mut order);
     }
@@ -511,7 +519,34 @@ mod tests {
         );
         assert_eq!(
             label_group_order(&snapshot, AgentPanelSortConfig::Directions),
-            ["w1:p7", "w1:p5", "w1:p4", "w1:p3", "w1:p2", "w1:p1", "w1:p6"]
+            ["w1:p5", "w1:p4", "w1:p3", "w1:p2", "w1:p1", "w1:p6"]
+        );
+    }
+
+    #[test]
+    fn a_group_counts_agents_held_by_a_limit_apart_from_those_that_need_you() {
+        let limit = (crate::pane_todo::unix_now() + 3600).to_string();
+        let mut limited = agent("w1:p1", AgentStatus::Done, &[("group", "thex")]);
+        limited
+            .tokens
+            .push((crate::agent_insight::LIMIT_TOKEN.to_owned(), limit));
+        let snapshot = snapshot(vec![
+            limited,
+            agent("w1:p2", AgentStatus::Done, &[("group", "thex")]),
+            agent("w1:p3", AgentStatus::Idle, &[("group", "thex")]),
+        ]);
+        let rows = label_group_rows(
+            &snapshot,
+            &SidebarFolders::default(),
+            AgentPanelSortConfig::Directions,
+            &SidebarFilter::default(),
+        );
+        let AgentListRow::Direction(head) = &rows[0] else {
+            panic!("{rows:?}");
+        };
+        assert_eq!(
+            (head.needs_you, head.limited, head.working, head.idle),
+            (1, 1, 0, 1)
         );
     }
 

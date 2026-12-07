@@ -914,6 +914,19 @@ impl ClientShellState {
                     pane_id: agents.get(index)?.clone(),
                 }))
             }
+            KeybindAction::ToggleAgentPin => {
+                let focused = snapshot.focused_pane_id.as_deref()?;
+                let agent = snapshot
+                    .agents
+                    .iter()
+                    .find(|agent| agent.pane_id == focused)?;
+                let pinned = super::agent_pins::pin_order(agent).is_some();
+                Some(super::context_menu::pin_method(
+                    agent.pane_id.clone(),
+                    !pinned,
+                    0,
+                ))
+            }
             KeybindAction::NextWaitingAgent => {
                 let agents = super::folders::waiting_agent_order(snapshot);
                 let current = agents.iter().position(|pane_id| {

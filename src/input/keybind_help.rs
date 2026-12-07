@@ -153,6 +153,10 @@ pub(crate) fn keybind_help_groups(
                     binding_label(&keybinds.next_waiting_agent),
                     "next agent waiting for you",
                 ),
+                entry(
+                    binding_label(&keybinds.toggle_agent_pin),
+                    "pin or unpin the focused agent",
+                ),
                 entry(indexed_label(&keybinds.focus_agent), "focus agent 1-9"),
                 entry(binding_label(&keybinds.new_tab), "new tab"),
                 entry(binding_label(&keybinds.rename_tab), "rename tab"),

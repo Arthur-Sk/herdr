@@ -805,41 +805,47 @@ fn folder_counts_stand_in_columns_with_room_after_each_mark() {
 }
 
 #[test]
-fn todo_agents_get_their_own_group_and_groups_fold() {
+fn todo_agents_stay_in_their_state_group_and_groups_fold() {
     let mut state = state_with(filed(&[("w2", "ASOUP"), ("w3", "ASOUP")]));
     let mut snapshot = state.snapshot.clone().unwrap();
     snapshot.agents[2].tokens.push(todo_token());
     state.set_snapshot(snapshot);
     state.config.agent_panel_sort = crate::config::AgentPanelSortConfig::Priority;
     let text = compose(&mut state);
-    let line_of = |needle: &str| text.lines().position(|line| line.contains(needle));
-    assert!(
-        line_of("todo 1").is_some() && line_of("todo 1") < line_of("idle 2"),
-        "{text}"
-    );
-    assert_eq!(shown_agents(&state), ["w3:p1", "w1:p1", "w2:p1"]);
+    assert!(text.contains("○ idle 3"), "{text}");
+    assert!(!text.contains("todo"), "{text}");
+    assert_eq!(state.hits.agent_groups.len(), 1, "{text}");
+    // The mark still colours its row.
+    let (row, _) = state
+        .hits
+        .agents
+        .iter()
+        .find(|(_, pane_id)| pane_id == "w3:p1")
+        .cloned()
+        .expect("w3 row");
+    let line = text.lines().nth(usize::from(row.y)).expect("w3 line");
+    assert!(line.contains('▌'), "{line:?}");
 
-    // A click folds a group to its head, kept in the preferences. The heads
-    // are todo, its "idle" inside, then the idle group.
-    let (head, _) = state.hits.agent_groups[2];
+    // A click folds a group to its head, kept in the preferences.
+    let (head, _) = state.hits.agent_groups[0];
     click(&mut state, (head.x + 2, head.y));
     assert!(state.folders.collapsed_groups.contains("idle"));
     let text = compose(&mut state);
-    assert!(text.contains("▸ ○ idle 2"), "{text}");
-    assert_eq!(shown_agents(&state), ["w3:p1"]);
+    assert!(text.contains("▸ ○ idle 3"), "{text}");
+    assert!(shown_agents(&state).is_empty());
 
-    // The folder counts the TODO agent with neither waiting nor working.
+    // The folder counts the TODO agent as waiting, as any idle agent.
     state.config.agent_panel_sort = crate::config::AgentPanelSortConfig::Spaces;
     let text = compose(&mut state);
     let asoup = text
         .lines()
         .rfind(|line| line.contains("▾ ASOUP"))
         .expect("ASOUP row");
-    assert!(asoup.contains("1○ 2 "), "{asoup:?}");
+    assert!(asoup.contains("2○ 2 "), "{asoup:?}");
 }
 
 #[test]
-fn priority_view_shows_todo_then_finished_then_working_then_idle() {
+fn priority_view_shows_finished_then_working_then_idle_whatever_the_todo_mark() {
     let mut state = state_with(SidebarFolders::default());
     state.config.agent_panel_sort = crate::config::AgentPanelSortConfig::Priority;
     let mut snapshot = state.snapshot.clone().unwrap();
@@ -851,6 +857,7 @@ fn priority_view_shows_todo_then_finished_then_working_then_idle() {
     snapshot.agents.push(notes);
     snapshot.agents[1].agent_status = AgentStatus::Working;
     snapshot.agents[2].tokens.push(todo_token());
+    snapshot.agents[3].tokens.push(todo_token());
     snapshot.agents[3].agent_status = AgentStatus::Working;
     state.set_snapshot(snapshot.clone());
     // w3:p2 finishes while nobody looks at it: done, not idle.
@@ -858,70 +865,22 @@ fn priority_view_shows_todo_then_finished_then_working_then_idle() {
     state.set_snapshot(snapshot);
 
     let text = compose(&mut state);
-    // Top-level heads only: the states inside TODO stand indented.
     let line_of = |needle: &str| {
         text.lines()
             .position(|line| line.starts_with(" ▾") && line.contains(needle))
     };
-    let heads = ["todo 1", "done 1", "working 1", "idle 1"].map(line_of);
+    let heads = ["done 1", "working 1", "idle 2"].map(line_of);
     assert!(
         heads.iter().all(Option::is_some) && heads.is_sorted(),
         "{heads:?}\n{text}"
     );
-    assert_eq!(shown_agents(&state), ["w3:p1", "w3:p2", "w2:p1", "w1:p1"]);
+    assert!(!text.contains("todo"), "{text}");
+    let shown = shown_agents(&state);
+    assert_eq!(shown[..2], ["w3:p2", "w2:p1"], "{shown:?}");
 }
 
 #[test]
-fn todo_group_splits_into_done_then_working_then_idle() {
-    let mut state = state_with(SidebarFolders::default());
-    state.config.agent_panel_sort = crate::config::AgentPanelSortConfig::Priority;
-    let mut snapshot = state.snapshot.clone().unwrap();
-    let mut second = snapshot.panes[2].clone();
-    second.pane_id = "w3:p2".into();
-    snapshot.panes.push(second);
-    let mut notes = agent("w3", "notes", false);
-    notes.pane_id = "w3:p2".into();
-    snapshot.agents.push(notes);
-    for agent in &mut snapshot.agents {
-        agent.tokens.push(todo_token());
-    }
-    snapshot.agents[1].agent_status = AgentStatus::Working;
-    snapshot.agents[2].agent_status = AgentStatus::Blocked;
-    snapshot.agents[3].agent_status = AgentStatus::Working;
-    state.set_snapshot(snapshot.clone());
-    // w3:p2 finishes while nobody looks at it: done, not idle.
-    snapshot.agents[3].agent_status = AgentStatus::Idle;
-    state.set_snapshot(snapshot);
-
-    let text = compose(&mut state);
-    let line_of = |needle: &str| text.lines().position(|line| line.contains(needle));
-    let heads = ["todo 4", "question 1", "done 1", "working 1", "idle 1"].map(line_of);
-    assert!(
-        heads.iter().all(Option::is_some) && heads.is_sorted(),
-        "{heads:?}\n{text}"
-    );
-    // Blocked under question, before the finished one, as outside TODO.
-    assert_eq!(shown_agents(&state), ["w3:p1", "w3:p2", "w2:p1", "w1:p1"]);
-
-    // A state inside TODO folds on its own.
-    let (head, _) = state.hits.agent_groups[3];
-    click(&mut state, (head.x + 4, head.y));
-    assert!(state.folders.collapsed_groups.contains("todo/working"));
-    let text = compose(&mut state);
-    assert!(text.contains("▸") && text.contains("working 1"), "{text}");
-    assert_eq!(shown_agents(&state), ["w3:p1", "w3:p2", "w1:p1"]);
-
-    // Folding TODO hides its inner heads too.
-    let (head, _) = state.hits.agent_groups[0];
-    click(&mut state, (head.x + 2, head.y));
-    let text = compose(&mut state);
-    assert!(text.contains("▸ ▌ todo 4"), "{text}");
-    assert!(!text.contains("question 1"), "{text}");
-    assert!(shown_agents(&state).is_empty());
-}
-
-#[test]
-fn next_waiting_agent_walks_blocked_then_idle_and_skips_todo() {
+fn next_waiting_agent_walks_todo_marked_agents_too() {
     let mut state = state_with(SidebarFolders::default());
     set_statuses(
         &mut state,
@@ -944,12 +903,17 @@ fn next_waiting_agent_walks_blocked_then_idle_and_skips_todo() {
             other => panic!("{other:?}"),
         }
     };
-    // w1 is focused: the next waiting one is the blocked w2, then back to w1.
-    assert_eq!(focus_of(&mut state), "w2:p1");
-    let mut snapshot = state.snapshot.clone().unwrap();
-    snapshot.focused_pane_id = Some("w2:p1".into());
-    state.set_snapshot(snapshot);
-    assert_eq!(focus_of(&mut state), "w1:p1");
+    // The walk goes round every waiting agent, the TODO-marked w3 among them.
+    let mut visited = Vec::new();
+    for _ in 0..3 {
+        let next = focus_of(&mut state);
+        let mut snapshot = state.snapshot.clone().unwrap();
+        snapshot.focused_pane_id = Some(next.clone());
+        state.set_snapshot(snapshot);
+        visited.push(next);
+    }
+    visited.sort();
+    assert_eq!(visited, ["w1:p1", "w2:p1", "w3:p1"]);
 }
 
 #[test]

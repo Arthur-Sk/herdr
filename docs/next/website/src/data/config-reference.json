@@ -626,6 +626,18 @@
           "description": "Focus the next agent shown in the agent panel. Unset by default."
         },
         {
+          "key": "keys.next_waiting_agent",
+          "type": "keybinding",
+          "default": "\"prefix+a\"",
+          "description": "Focus the next agent waiting for a person: blocked, then done, then idle."
+        },
+        {
+          "key": "keys.toggle_agent_pin",
+          "type": "keybinding",
+          "default": "\"prefix+shift+a\"",
+          "description": "Pin the focused agent at the top of the sidebar, or unpin it."
+        },
+        {
           "key": "keys.focus_agent",
           "type": "keybinding",
           "default": "unset",

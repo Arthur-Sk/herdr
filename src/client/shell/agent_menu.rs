@@ -59,12 +59,7 @@ impl ClientShellState {
         snapshot
             .agents
             .iter()
-            .filter(|agent| {
-                AgentGroup::of_agent(agent, false) == head.group
-                    && head
-                        .state
-                        .is_none_or(|state| AgentGroup::of_agent(agent, true) == state)
-            })
+            .filter(|agent| AgentGroup::of_agent(agent) == head.group)
             .map(|agent| agent.pane_id.clone())
             .collect()
     }
@@ -77,8 +72,7 @@ impl ClientShellState {
         x: u16,
         y: u16,
     ) -> bool {
-        let shown = head.state.unwrap_or(head.group);
-        if !matches!(shown, AgentGroup::Question | AgentGroup::Limit)
+        if !matches!(head.group, AgentGroup::Question | AgentGroup::Limit)
             || !self.endpoint_offers("pane.agent.act")
         {
             return false;
@@ -462,7 +456,7 @@ pub(super) fn group_items(head: GroupHead, relaunch: bool) -> Vec<ClientContextM
         label: label.into(),
         action,
     };
-    match head.state.unwrap_or(head.group) {
+    match head.group {
         AgentGroup::Limit => {
             let mut items = vec![item("Continue all after reset", Action::ContinueAfterReset)];
             if relaunch {

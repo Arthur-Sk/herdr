@@ -243,6 +243,19 @@ fn is_agent_action(action: ClientContextMenuAction) -> bool {
     )
 }
 
+/// Pins the agent of `pane_id`, moved `move_by` places, or unpins it.
+pub(super) fn pin_method(
+    pane_id: String,
+    pinned: bool,
+    move_by: i32,
+) -> crate::api::schema::Method {
+    crate::api::schema::Method::AgentPinSet(crate::api::schema::AgentPinSetParams {
+        target: pane_id,
+        pinned,
+        move_by,
+    })
+}
+
 fn todo_items(todo: PaneTodoMenu) -> Vec<ClientContextMenuItem> {
     use ClientContextMenuAction as Action;
 
@@ -260,6 +273,19 @@ fn todo_items(todo: PaneTodoMenu) -> Vec<ClientContextMenuItem> {
         items.push(item("Cancel reminder", Action::CancelReminder));
     } else {
         items.push(item("Remind me in...", Action::RemindMe));
+    }
+    match todo.pin {
+        Some(PinMenu::Unpinned) => items.push(item("Pin to the top", Action::Pin)),
+        Some(PinMenu::Pinned { first, last }) => {
+            items.push(item("Unpin", Action::Unpin));
+            if !first {
+                items.push(item("Move pin up", Action::MovePinUp));
+            }
+            if !last {
+                items.push(item("Move pin down", Action::MovePinDown));
+            }
+        }
+        None => {}
     }
     items
 }
@@ -456,6 +482,21 @@ impl ClientShellState {
         Some(PaneTodoMenu {
             marked: has_token(crate::pane_todo::TODO_TOKEN),
             reminder: has_token(crate::pane_todo::REMIND_AT_TOKEN),
+            pin: self.pin_menu(pane_id),
+        })
+    }
+
+    fn pin_menu(&self, pane_id: &str) -> Option<PinMenu> {
+        if !self.endpoint_offers("agent.pin.set") {
+            return None;
+        }
+        let pinned = super::agent_pins::pinned_by_person(self.snapshot.as_deref()?);
+        Some(match pinned.iter().position(|pinned| pinned == pane_id) {
+            Some(place) => PinMenu::Pinned {
+                first: place == 0,
+                last: place + 1 == pinned.len(),
+            },
+            None => PinMenu::Unpinned,
         })
     }
 
@@ -559,6 +600,10 @@ impl ClientShellState {
                         | ClientContextMenuAction::MarkTodoDone
                         | ClientContextMenuAction::RemindMe
                         | ClientContextMenuAction::CancelReminder
+                        | ClientContextMenuAction::Pin
+                        | ClientContextMenuAction::Unpin
+                        | ClientContextMenuAction::MovePinUp
+                        | ClientContextMenuAction::MovePinDown
                 ) =>
             {
                 self.activate_pane_todo_action(pane_id, action, outcome)
@@ -607,6 +652,18 @@ impl ClientShellState {
                     input: TextEditor::new("1h", true),
                     target: ClientRenameTarget::Reminder { pane_id },
                 }));
+            }
+            ClientContextMenuAction::Pin => {
+                self.push_endpoint_method(pin_method(pane_id, true, 0), outcome)
+            }
+            ClientContextMenuAction::Unpin => {
+                self.push_endpoint_method(pin_method(pane_id, false, 0), outcome)
+            }
+            ClientContextMenuAction::MovePinUp => {
+                self.push_endpoint_method(pin_method(pane_id, true, -1), outcome)
+            }
+            ClientContextMenuAction::MovePinDown => {
+                self.push_endpoint_method(pin_method(pane_id, true, 1), outcome)
             }
             _ => {}
         }

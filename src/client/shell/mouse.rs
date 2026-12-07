@@ -22,11 +22,11 @@ impl ClientShellState {
     }
 
     fn set_sidebar_section_from_row(&mut self, row: u16, outcome: &mut ClientShellInput) {
-        let divider = self.hits.sidebar_divider;
-        if divider.height == 0 {
+        let sections = self.hits.sidebar_sections;
+        if sections.height == 0 {
             return;
         }
-        let ratio = row.saturating_sub(divider.y) as f32 / divider.height as f32;
+        let ratio = row.saturating_sub(sections.y) as f32 / sections.height as f32;
         // The split is the spaces' share; below the agents they take the rest.
         let ratio = if super::render::agents_above_spaces(&self.config) {
             if self.spaces_collapsed {

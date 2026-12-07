@@ -392,9 +392,12 @@ pub struct KeysConfig {
     pub previous_agent: BindingConfig,
     /// Focus the next agent shown in the agent panel. Unset by default.
     pub next_agent: BindingConfig,
-    /// Focus the next agent waiting for a person: blocked, then done, then idle,
-    /// skipping agents marked TODO. Default: "prefix+a".
+    /// Focus the next agent waiting for a person: blocked, then done, then idle.
+    /// Default: "prefix+a".
     pub next_waiting_agent: BindingConfig,
+    /// Pin the focused agent at the top of the sidebar, or unpin it.
+    /// Default: "prefix+shift+a".
+    pub toggle_agent_pin: BindingConfig,
     /// Focus an agent by index 1-9. Unset by default.
     pub focus_agent: BindingConfig,
     /// Local-client shortcut that sends a clipboard image to a remote Herdr session. Default: "ctrl+v".
@@ -534,6 +537,7 @@ pub(crate) struct KeysConfigOverlay {
     next_agent: Option<BindingConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     next_waiting_agent: Option<BindingConfig>,
+    toggle_agent_pin: Option<BindingConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     focus_agent: Option<BindingConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -682,6 +686,7 @@ impl<'de> Deserialize<'de> for KeysConfig {
         apply_field!(previous_agent);
         apply_field!(next_agent);
         apply_field!(next_waiting_agent);
+        apply_field!(toggle_agent_pin);
         apply_field!(focus_agent);
         apply_field!(remote_image_paste);
         apply_field!(new_tab);
@@ -788,6 +793,7 @@ impl KeysConfig {
         copy_effective_action_field!(previous_agent, keybinds.previous_agent);
         copy_effective_action_field!(next_agent, keybinds.next_agent);
         copy_effective_action_field!(next_waiting_agent, keybinds.next_waiting_agent);
+        copy_effective_action_field!(toggle_agent_pin, keybinds.toggle_agent_pin);
         copy_effective_indexed_field!(focus_agent, keybinds.focus_agent);
         copy_user_field!(remote_image_paste);
         copy_effective_action_field!(new_tab, keybinds.new_tab);
@@ -1165,6 +1171,7 @@ impl Default for KeysConfig {
             previous_agent: BindingConfig::empty(),
             next_agent: BindingConfig::empty(),
             next_waiting_agent: BindingConfig::one("prefix+a"),
+            toggle_agent_pin: BindingConfig::one("prefix+shift+a"),
             focus_agent: BindingConfig::empty(),
             remote_image_paste: "ctrl+v".into(),
             new_tab: BindingConfig::one("prefix+c"),

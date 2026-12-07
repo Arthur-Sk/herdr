@@ -1,4 +1,4 @@
-//! The agents header in the views by labels: one line per Claude login that
+//! The logins at the top of the sidebar: one line per Claude login that
 //! has a live agent, with its five-hour and weekly usage
 //! ("claude-cc-2  5h 35% ↻19:30 · нед 69% ↻пт"), read from the logins the
 //! server reports with every Claude agent (`crate::agent_insight::LOGINS_TOKEN`).

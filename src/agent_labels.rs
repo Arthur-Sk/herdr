@@ -1,6 +1,6 @@
 //! Display labels another program sets on an agent: the name to show, the
 //! group it files under ("stream/substream"), a layer, a role, whether it leads
-//! its group and whether it is pinned. Herdr only shows them.
+//! its group and whether it is the head. Herdr only shows them.
 //!
 //! Labels belong to the agent's session, not to its pane: they follow the
 //! session across a server restart and do not stick to a pane another session
@@ -20,7 +20,7 @@ pub(crate) const LAYER_TOKEN: &str = "herdr.label.layer";
 pub(crate) const ROLE_TOKEN: &str = "herdr.label.role";
 /// "1" when the agent leads its group.
 pub(crate) const LEAD_TOKEN: &str = "herdr.label.lead";
-/// "1" when the agent is pinned above the agents list.
+/// "1" when the agent is the head, shown at the top of the sidebar.
 pub(crate) const PIN_TOKEN: &str = "herdr.label.pin";
 
 /// Every token above, which only the server may set.

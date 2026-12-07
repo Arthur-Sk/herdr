@@ -207,8 +207,9 @@ cli_params! {
 }
 
 /// Display labels another program set on an agent's session (fork). Herdr
-/// only shows them: the agents panel groups agents by `group` or `layer` and
-/// keeps pinned ones above the list.
+/// only shows them: the agents panel groups agents by `group` or `layer`, and
+/// the first agent whose labels pin it stands at the top of the sidebar as the
+/// head.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AgentLabels {
     /// Shown in place of the agent's own name.
@@ -224,7 +225,7 @@ pub struct AgentLabels {
     /// First among the agents of its group in the same state.
     #[serde(default, skip_serializing_if = "super::is_false")]
     pub lead: bool,
-    /// Kept above the agents list.
+    /// The head: shown at the top of the sidebar.
     #[serde(default, skip_serializing_if = "super::is_false")]
     pub pinned: bool,
 }

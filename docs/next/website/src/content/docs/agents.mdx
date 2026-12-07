@@ -142,7 +142,21 @@ herdr agent label --agent-session "$SESSION_ID" --name Head --group ops/orchestr
 herdr agent label w1:p2 --group thex --role direction-head --lead
 ```
 
-With `ui.agent_panel_sort = "directions"` the panel groups agents by `--group` as a tree, with pinned agents on top and the agents waiting for you first in each group; `"layers"` groups them by `--layer`. With `ui.agents_above_spaces = true` both views put the agents panel above the spaces, which then fold to their header; by default the spaces stay on top. Under the panel title, these views give each Claude login with a live agent a line: its 5-hour usage with the local reset time and its weekly usage with the reset day (`claude-cc-2  5h 35% ↻19:30 · нед 69% ↻пт`), `–` where a value is unknown. A value turns to the warning colour from 80% and to danger from 95%; a narrow sidebar shortens login names and drops reset times first.
+With `ui.agent_panel_sort = "directions"` the panel groups agents by `--group` as a tree, with the agents waiting for you first in each group; `"layers"` groups them by `--layer`. With `ui.agents_above_spaces = true` both views put the agents panel above the spaces, which then fold to their header; by default the spaces stay on top. A group's head counts the agents inside that wait for you, those a usage limit holds (`2⏸`), those working and those idle; the panel title counts them across all agents (`3 wait 2⏸ 4●`).
+
+## The top of the sidebar
+
+Above the spaces and the agents list, in every view of the list, the sidebar keeps a section that never scrolls. Its parts stand under one another, each closed by a rule, and a part with nothing to show leaves no line:
+
+- **Logins.** A line for each Claude login with a live agent: its 5-hour usage with the local reset time and its weekly usage with the reset day (`claude-cc-2  5h 35% ↻19:30 · нед 69% ↻пт`), `–` where a value is unknown. A value turns to the warning colour from 80% and to danger from 95%; a narrow sidebar shortens login names and drops reset times first.
+- **The head.** The first agent whose labels carry `--pin` (`herdr agent label … --pin`), its name bold in the accent colour.
+- **Pinned agents.** The agents you pinned, one line each, in the order you pinned them.
+
+Agents in this section leave the list below, so none shows twice; a click focuses an agent as in the list, agent numbers and next/previous agent count them first, and the section takes at most the upper half of the sidebar, counting pinned agents past that on a last line (`+2 pinned`).
+
+Pin the focused agent with `prefix+shift+a` (`keys.toggle_agent_pin`), which unpins a pinned one, from the menu of an agent row (**Pin to the top**, **Unpin**, **Move pin up**, **Move pin down**), or with `herdr agent pin` and `herdr agent unpin` (see the [CLI reference](/docs/cli-reference/)). A pin stays on the agent's pane and survives restarts and live handoffs.
+
+A TODO mark (**Mark as TODO** in the menu of an agent row) only tints the row and keeps its reminder; the agent stays in the group its state puts it in, and next waiting agent (`prefix+a`) reaches it as any other.
 
 ## Custom status labels
 
