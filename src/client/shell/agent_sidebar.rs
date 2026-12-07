@@ -1070,7 +1070,9 @@ pub(super) fn render_agent_row_at(
     };
     let status_style = Style::default().fg(status_color(row.status, palette));
     let secondary = Style::default().fg(palette.overlay0);
-    let icon = if row.insight.asks && row.status != crate::api::schema::AgentStatus::Blocked {
+    let icon = if row.insight.question_in_front()
+        && row.status != crate::api::schema::AgentStatus::Blocked
+    {
         (QUESTION_ICON, Style::default().fg(palette.red))
     } else {
         (

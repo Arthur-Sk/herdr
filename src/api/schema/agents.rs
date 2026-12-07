@@ -328,8 +328,8 @@ pub struct AgentInfo {
 /// Read-only facts the server reads from a Claude session's transcript tail.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AgentInsightInfo {
-    /// The agent stopped on a message that asks the person something, and the
-    /// question was not dismissed.
+    /// The agent stopped on a message that asks the person something, the
+    /// question was not dismissed, and no limit holds the agent.
     pub waiting_for_human: bool,
     /// The end of the agent's last message.
     #[serde(default, skip_serializing_if = "Option::is_none")]

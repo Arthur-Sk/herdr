@@ -1024,14 +1024,33 @@ mod tests {
     fn agent_get_reports_an_expired_login_without_a_reset() {
         let agent = agent_json(&mut app_with_agent(), |terminal| {
             terminal.set_detected_state(Some(Agent::Claude), AgentState::Idle);
-            terminal.insight = claude_insight(true, Some(crate::agent_insight::LimitHit::Login));
+            terminal.insight = claude_insight(false, Some(crate::agent_insight::LimitHit::Login));
         });
 
-        assert_eq!(agent["insight"]["waiting_for_human"], true);
         assert_eq!(
             agent["insight"]["limit"],
             serde_json::json!({ "kind": "login" })
         );
+    }
+
+    /// A limit stops the agent whatever its last message asked.
+    #[test]
+    fn a_held_limit_outranks_the_question() {
+        let resets_at = crate::pane_todo::unix_now() + 3_600;
+        for limit in [
+            crate::agent_insight::LimitHit::Login,
+            crate::agent_insight::LimitHit::Usage {
+                resets_at: Some(resets_at),
+            },
+        ] {
+            let agent = agent_json(&mut app_with_agent(), |terminal| {
+                terminal.set_detected_state(Some(Agent::Claude), AgentState::Idle);
+                terminal.insight = claude_insight(true, Some(limit));
+            });
+
+            assert_eq!(agent["insight"]["waiting_for_human"], false, "{agent}");
+            assert!(agent["insight"].get("limit").is_some(), "{agent}");
+        }
     }
 
     #[test]

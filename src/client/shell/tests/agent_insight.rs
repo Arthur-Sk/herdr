@@ -215,6 +215,48 @@ fn asking_and_limited_agents_get_groups_of_their_own_inside_todo_too() {
     assert!(asking.contains('?'), "{asking}");
 }
 
+/// A limit stops the agent whatever its last message asked: the row files
+/// under the limit and shows its reset time, not the question mark.
+#[test]
+fn a_held_limit_outranks_the_question_on_the_row() {
+    let limit = in_an_hour();
+    let mut state = state_with(vec![
+        claude(
+            1,
+            AgentStatus::Idle,
+            &[
+                (insight::QUESTION_TOKEN, "1"),
+                (insight::LIMIT_TOKEN, &limit),
+            ],
+        ),
+        claude(2, AgentStatus::Idle, &[]),
+    ]);
+    state.config.agent_panel_sort = crate::config::AgentPanelSortConfig::Priority;
+    let text = screen(&mut state);
+    assert!(text.contains("limit 1"), "{text}");
+    assert!(!text.contains("question"), "{text}");
+    let (rect, _) = state
+        .hits
+        .agents
+        .iter()
+        .find(|(_, candidate)| candidate == "pane_1")
+        .expect("agent row");
+    let row = text
+        .lines()
+        .skip(usize::from(rect.y))
+        .take(usize::from(rect.height))
+        .map(|line| {
+            line.chars()
+                .skip(usize::from(rect.x))
+                .take(usize::from(rect.width))
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(row.contains("⏸ "), "{row}");
+    assert!(!row.contains('?'), "{row}");
+}
+
 #[test]
 fn agent_menu_dismisses_a_question_and_relaunches_under_a_free_login() {
     let argv = r#"["claude","--resume","5b1c"]"#;

@@ -766,7 +766,7 @@ If no native session reference is stored, the field is omitted.
 ```json
 {
   "insight": {
-    "waiting_for_human": true,
+    "waiting_for_human": false,
     "excerpt": "Ready. Should I merge now?",
     "limit": { "kind": "usage", "resets_at": 1781043522 },
     "login": "claude-cc",
@@ -778,7 +778,7 @@ If no native session reference is stored, the field is omitted.
 }
 ```
 
-`waiting_for_human` is true when the agent stopped on a message that asks the person something and the question was not dismissed. `limit` is present while a limit holds the stopped agent: `kind` is `usage`, with `resets_at` in Unix seconds when known, or `login` when the login expired. `login` is the command the agent runs under (`claude` or `claude-<id>`), and `resume_argv` resumes the session under it. A working agent reports `waiting_for_human: false` and no `limit`. Fields Herdr does not know are omitted, as is `insight` for other agents. `todo` is omitted when the pane has no TODO mark, and `remind_at` when the mark has no reminder.
+`waiting_for_human` is true when the agent stopped on a message that asks the person something, the question was not dismissed, and no limit holds the agent. `limit` is present while a limit holds the stopped agent, and then outranks the question: `kind` is `usage`, with `resets_at` in Unix seconds when known, or `login` when the login expired. `login` is the command the agent runs under (`claude` or `claude-<id>`), and `resume_argv` resumes the session under it. A working agent reports `waiting_for_human: false` and no `limit`. Fields Herdr does not know are omitted, as is `insight` for other agents. `todo` is omitted when the pane has no TODO mark, and `remind_at` when the mark has no reminder.
 
 `PaneInfo` and `AgentInfo` expose optional `terminal_title` and `terminal_title_stripped` fields. `terminal_title` is the latest OSC 0/2 title after safety normalization. `terminal_title_stripped` removes one recognized leading activity or spinner glyph and following whitespace. These server-owned values are ephemeral across a cold restart and are independent of the metadata `title` and semantic agent state.
 

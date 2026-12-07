@@ -276,32 +276,32 @@ fn holding_limit(state: &AgentInsightState) -> Option<LimitHit> {
 }
 
 /// What the API reports of a Claude agent's transcript. As in the sidebar, a
-/// working agent neither waits for the person nor is held by a limit.
+/// working agent neither waits for the person nor is held by a limit, and a
+/// limit that holds the agent outranks its question.
 pub(crate) fn agent_insight_info(
     terminal: &crate::terminal::TerminalState,
 ) -> Option<AgentInsightInfo> {
     let state = &terminal.insight;
     state.session_id.as_ref()?;
     let working = terminal.state == crate::detect::AgentState::Working;
+    let limit = holding_limit(state).filter(|_| !working);
     Some(AgentInsightInfo {
-        waiting_for_human: !working && state.open_question().is_some(),
+        waiting_for_human: !working && limit.is_none() && state.open_question().is_some(),
         excerpt: state
             .insight
             .last_message
             .as_ref()
             .map(|message| message.excerpt.clone()),
-        limit: holding_limit(state)
-            .filter(|_| !working)
-            .map(|hit| match hit {
-                LimitHit::Usage { resets_at } => AgentInsightLimit {
-                    kind: AgentInsightLimitKind::Usage,
-                    resets_at,
-                },
-                LimitHit::Login => AgentInsightLimit {
-                    kind: AgentInsightLimitKind::Login,
-                    resets_at: None,
-                },
-            }),
+        limit: limit.map(|hit| match hit {
+            LimitHit::Usage { resets_at } => AgentInsightLimit {
+                kind: AgentInsightLimitKind::Usage,
+                resets_at,
+            },
+            LimitHit::Login => AgentInsightLimit {
+                kind: AgentInsightLimitKind::Login,
+                resets_at: None,
+            },
+        }),
         login: terminal_login(terminal).map(str::to_owned),
         context_tokens: state.insight.context_tokens,
         model: state.insight.model.clone(),

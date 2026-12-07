@@ -56,6 +56,12 @@ impl AgentInsightView {
         }
     }
 
+    /// The row shows the question only while no limit holds the agent; the
+    /// card still shows it.
+    pub(super) fn question_in_front(&self) -> bool {
+        self.asks && self.limit.is_none()
+    }
+
     /// The agent waits with a large context: worth a /compact.
     pub(super) fn compactable(&self) -> bool {
         self.context
