@@ -213,9 +213,11 @@ pub(crate) fn parse_transcript_tail(
                     == Some(true)
                 {
                     if !limit_decided {
-                        limit_decided = true;
-                        insight.limit =
-                            limit_from_text(&text, entry_timestamp(&entry), utc_offset_secs);
+                        read_limit(
+                            &mut insight.limit,
+                            &mut limit_decided,
+                            limit_from_text(&text, entry_timestamp(&entry), utc_offset_secs),
+                        );
                     }
                     continue;
                 }
@@ -272,8 +274,7 @@ pub(crate) fn parse_transcript_tail(
                         == Some("local_command") =>
             {
                 if let Some(limit) = command_limit(&entry, utc_offset_secs) {
-                    limit_decided = true;
-                    insight.limit = limit;
+                    read_limit(&mut insight.limit, &mut limit_decided, limit);
                 }
             }
             Some("system")
@@ -282,8 +283,7 @@ pub(crate) fn parse_transcript_tail(
                         == Some("informational") =>
             {
                 if let Some(limit) = notice_limit(&entry, utc_offset_secs) {
-                    limit_decided = true;
-                    insight.limit = Some(limit);
+                    read_limit(&mut insight.limit, &mut limit_decided, Some(limit));
                 }
             }
             Some("system")
@@ -301,6 +301,22 @@ pub(crate) fn parse_transcript_tail(
         }
     }
     insight
+}
+
+/// Reads what an entry says of the limit, newest first, into `limit` until
+/// `decided`. A usage limit that names no time ("Goal paused · usage limit
+/// reached · continues automatically when it resets") takes the time of the
+/// limit entry it follows, if that one names it.
+fn read_limit(limit: &mut Option<LimitHit>, decided: &mut bool, said: Option<LimitHit>) {
+    const UNTIMED: Option<LimitHit> = Some(LimitHit::Usage { resets_at: None });
+    if said == UNTIMED {
+        *limit = UNTIMED;
+        return;
+    }
+    if *limit != UNTIMED || matches!(said, Some(LimitHit::Usage { resets_at: Some(_) })) {
+        *limit = said;
+    }
+    *decided = true;
 }
 
 /// Entries Claude Code writes as the person's while a limit stops the agent,
@@ -1073,6 +1089,67 @@ mod tests {
             notice("Artifact comment monitor for https://claude.ai/artifact/x didn't resume"),
         ]);
         assert_eq!(insight.limit, None);
+    }
+
+    /// Station's transcript on 2026-12-07: a goal paused on the limit with a
+    /// notice that names no time, after the API error that does.
+    #[test]
+    fn a_limit_notice_without_a_time_keeps_the_time_of_the_limit_before_it() {
+        let system = |at: &str, content: &str| {
+            line(serde_json::json!({
+                "type": "system", "subtype": "informational", "timestamp": at,
+                "content": content, "isMeta": false, "level": "notice",
+            }))
+        };
+        let lines = [
+            reply("u1", "x", 1),
+            system(
+                "2026-12-07T15:56:31.328Z",
+                "Usage limit reached · set to continue automatically at 7:30pm",
+            ),
+            line(serde_json::json!({
+                "type": "user", "timestamp": "2026-12-07T15:57:41.837Z",
+                "message": {"role": "user", "content": "<task-notification>\n<summary>Goal check-in: continuing after the last turn ended early</summary>\n</task-notification>"},
+            })),
+            line(serde_json::json!({
+                "type": "user", "isMeta": true, "timestamp": "2026-12-07T15:57:41.863Z",
+                "message": {"role": "user", "content": "[Earlier usage-limit notes no longer apply. Continue working normally. Don't mention this to the user.]"},
+            })),
+            line(serde_json::json!({
+                "type": "assistant", "isApiErrorMessage": true, "timestamp": "2026-12-07T15:57:42.232Z",
+                "message": {"model": "<synthetic>", "content": [{"type": "text", "text": "You've hit your 5-hour limit · resets 7:30pm (Europe/Riga)"}]},
+            })),
+            system(
+                "2026-12-07T15:57:42.235Z",
+                "Goal paused · usage limit reached · continues automatically when it resets",
+            ),
+            system(
+                "2026-12-07T17:23:10.424Z",
+                "Automatic continue cancelled · /rate-limit-options to wait again",
+            ),
+        ];
+        let limit = parse_transcript_tail(&lines.join("\n"), false, 7200).limit;
+        let at = parse_iso_timestamp("2026-12-07T17:30:00.000Z").unwrap();
+        assert_eq!(
+            limit,
+            Some(LimitHit::Usage {
+                resets_at: Some(at)
+            })
+        );
+        assert!(!limit.unwrap().holds_at(at));
+        // With no timed limit before it, the notice holds without a time.
+        let untimed = tail(&[
+            reply("u1", "x", 1),
+            notice("Goal paused · usage limit reached · continues automatically when it resets"),
+        ]);
+        assert_eq!(untimed.limit, Some(LimitHit::Usage { resets_at: None }));
+        // A prompt between them ends the older limit.
+        let untimed = tail(&[
+            limit_error("You've hit your 5-hour limit · resets 7:30pm (Europe/Riga)"),
+            prompt("продолжай"),
+            notice("Goal paused · usage limit reached · continues automatically when it resets"),
+        ]);
+        assert_eq!(untimed.limit, Some(LimitHit::Usage { resets_at: None }));
     }
 
     #[test]
