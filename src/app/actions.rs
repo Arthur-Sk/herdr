@@ -1607,15 +1607,16 @@ impl AppState {
                 seq,
                 ..
             } => {
-                if crate::agent_resume::is_official_agent_source(&source, &agent_label) {
-                    Vec::new()
-                } else {
-                    self.update_terminal_state(pane_id, |terminal| {
-                        terminal.release_agent_with_mutation(&source, &agent_label, seq)
-                    })
-                    .into_iter()
-                    .collect()
-                }
+                let official = crate::agent_resume::is_official_agent_source(&source, &agent_label);
+                // A running known agent leaves only when its process exits.
+                self.update_terminal_state(pane_id, |terminal| {
+                    if official && terminal.agent_process_present(&agent_label) {
+                        return None;
+                    }
+                    terminal.release_agent_with_mutation(&source, &agent_label, seq)
+                })
+                .into_iter()
+                .collect()
             }
             // Host-local effects are intercepted by HeadlessServer and forwarded to the
             // foreground client; they never touch AppState. Kept for AppEvent exhaustiveness.
@@ -4018,6 +4019,35 @@ mod tests {
         assert_eq!(terminal.agent_name.as_deref(), Some("reviewer"));
         assert!(terminal.full_lifecycle_hook_authority_active());
         assert!(!state.session_dirty);
+    }
+
+    #[test]
+    fn official_release_forgets_a_remembered_session_whose_process_is_gone() {
+        let mut state = app_with_workspaces(&["active"]);
+        let (pane_id, terminal_id) = first_pane_terminal(&state);
+        let terminal = state.terminals.get_mut(&terminal_id).unwrap();
+        terminal.set_persisted_agent_session(crate::agent_resume::PersistedAgentSession {
+            source: "herdr:claude".into(),
+            agent: "claude".into(),
+            session_ref: crate::agent_resume::AgentSessionRef::id(
+                "a864301e-7f50-4582-b8ac-fb1f3573cef3",
+            )
+            .unwrap(),
+        });
+        state.session_dirty = false;
+
+        state.handle_app_event(AppEvent::HookAgentReleased {
+            pane_id,
+            source: "herdr:claude".into(),
+            agent_label: "claude".into(),
+            known_agent: Some(Agent::Claude),
+            seq: None,
+        });
+
+        let terminal = &state.terminals[&terminal_id];
+        assert!(terminal.persisted_agent_session.is_none());
+        assert_eq!(terminal.effective_agent_label(), None);
+        assert!(state.session_dirty);
     }
 
     #[test]

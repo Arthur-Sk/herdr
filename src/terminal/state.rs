@@ -1824,6 +1824,13 @@ impl TerminalState {
         })
     }
 
+    /// Herdr sees a process of this agent running in the terminal.
+    pub fn agent_process_present(&self, agent_label: &str) -> bool {
+        crate::detect::parse_agent_label(agent_label).is_some_and(|agent| {
+            self.detected_agent == Some(agent) && self.recent_agent_process_exit.is_none()
+        })
+    }
+
     pub fn release_agent_with_mutation(
         &mut self,
         source: &str,
@@ -1848,10 +1855,7 @@ impl TerminalState {
             .persisted_agent_session
             .as_ref()
             .is_some_and(|session| session.source != source || session.agent != agent_label);
-        let process_owns_agent =
-            crate::detect::parse_agent_label(agent_label).is_some_and(|agent| {
-                self.detected_agent == Some(agent) && self.recent_agent_process_exit.is_none()
-            });
+        let process_owns_agent = self.agent_process_present(agent_label);
 
         let now = Instant::now();
         let previous_agent_label = self.effective_agent_label().map(str::to_string);
