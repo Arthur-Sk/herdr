@@ -6,9 +6,9 @@
 //!
 //! ```text
 //!              5ч  сброс   нед  сброс
-//! claude       9%  23:40   65%  пт 09
-//! claude-cc     –          99%  чт 21
-//! claude-cc-2   ⏸  19:30   80%  пт 14
+//! claude       9%  23:40   65%  11.12
+//! claude-cc     –          99%  10.12
+//! claude-cc-2   ⏸  19:30   80%  17:00
 //! ```
 
 use ratatui::{
@@ -26,15 +26,10 @@ use super::{ClientShellConfig, ClientShellSnapshot};
 const LEADING_LOGINS: [&str; 3] = ["claude", "claude-cc", "claude-cc-2"];
 const WARNING_FROM_PERCENT: u8 = 80;
 const DANGER_FROM_PERCENT: u8 = 95;
-const WEEKDAYS: [&str; 7] = ["пн", "вт", "ср", "чт", "пт", "сб", "вс"];
-/// 1970-01-01 was a Thursday.
-const EPOCH_WEEKDAY: i64 = 3;
 const DAY_SECS: u64 = 86_400;
-/// A week reset further away shows its date: its weekday would be today's.
-const WEEKDAY_SPAN_SECS: u64 = 6 * DAY_SECS;
 const UNKNOWN: &str = "–";
 const PERCENT_WIDTH: usize = 4;
-/// "23:40", "пт 09", "14.12", "login".
+/// "23:40", "14.12", "login".
 const TIME_WIDTH: usize = 5;
 const COLUMN_GAP: usize = 2;
 
@@ -321,35 +316,35 @@ fn clock(at: u64, utc_offset_secs: i64) -> String {
     format!("{:02}:{:02}", seconds / 3600, seconds % 3600 / 60)
 }
 
-fn weekday(at: u64, utc_offset_secs: i64) -> &'static str {
-    let days = (at as i64 + utc_offset_secs).div_euclid(DAY_SECS as i64);
-    WEEKDAYS[(days + EPOCH_WEEKDAY).rem_euclid(7) as usize]
+fn local_day(at: u64, utc_offset_secs: i64) -> i64 {
+    (at as i64 + utc_offset_secs).div_euclid(DAY_SECS as i64)
 }
 
-/// "пт 09".
-fn weekday_hour(at: u64, utc_offset_secs: i64) -> String {
-    let hour = (at as i64 + utc_offset_secs).rem_euclid(DAY_SECS as i64) / 3600;
-    format!("{} {hour:02}", weekday(at, utc_offset_secs))
+/// "14.12". A weekday with an hour ("ср 03") reads as a date.
+fn date(at: u64, utc_offset_secs: i64) -> String {
+    time::OffsetDateTime::from_unix_timestamp(at as i64 + utc_offset_secs).map_or_else(
+        |_| clock(at, utc_offset_secs),
+        |date| format!("{:02}.{:02}", date.day(), u8::from(date.month())),
+    )
 }
 
-/// "19:30" within a day, else "ср 12".
+/// "19:30" within a day, like a five-hour reset, else "14.12".
 fn limit_lifts(at: u64, now: u64, utc_offset_secs: i64) -> String {
     if at <= now + DAY_SECS {
         clock(at, utc_offset_secs)
     } else {
-        weekday_hour(at, utc_offset_secs)
+        date(at, utc_offset_secs)
     }
 }
 
-/// "пт 09", or "14.12" past six days.
+/// "17:00" later today, else "14.12": a time past today's clock would read
+/// as gone.
 fn week_resets(at: u64, now: u64, utc_offset_secs: i64) -> String {
-    if at <= now + WEEKDAY_SPAN_SECS {
-        return weekday_hour(at, utc_offset_secs);
+    if local_day(at, utc_offset_secs) == local_day(now, utc_offset_secs) {
+        clock(at, utc_offset_secs)
+    } else {
+        date(at, utc_offset_secs)
     }
-    time::OffsetDateTime::from_unix_timestamp(at as i64 + utc_offset_secs).map_or_else(
-        |_| weekday_hour(at, utc_offset_secs),
-        |date| format!("{:02}.{:02}", date.day(), u8::from(date.month())),
-    )
 }
 
 fn style(tone: Tone, config: &ClientShellConfig) -> Style {
@@ -466,7 +461,7 @@ mod tests {
                 five_hour_percent: Some(100),
                 limited_until: Some(NOW + 7 * HOUR + 30 * 60),
                 week_percent: Some(80),
-                week_resets_at: Some(NOW + 4 * DAY_SECS + 2 * HOUR),
+                week_resets_at: Some(NOW + 5 * HOUR),
                 ..login("claude-cc-2", 1)
             },
         ]
@@ -489,18 +484,18 @@ mod tests {
             texts(&three_logins(), 35),
             [
                 "             5ч  сброс   нед  сброс",
-                "claude       9%  23:40   65%  пт 09",
-                "claude-cc     –          99%  чт 21",
-                "claude-cc-2   ⏸  19:30   80%  пт 14",
+                "claude       9%  23:40   65%  11.12",
+                "claude-cc     –          99%  10.12",
+                "claude-cc-2   ⏸  19:30   80%  17:00",
             ]
         );
         assert_eq!(
             texts(&three_logins(), 41),
             [
                 "              5ч  сброс   нед  сброс",
-                " claude       9%  23:40   65%  пт 09",
-                " claude-cc     –          99%  чт 21",
-                " claude-cc-2   ⏸  19:30   80%  пт 14",
+                " claude       9%  23:40   65%  11.12",
+                " claude-cc     –          99%  10.12",
+                " claude-cc-2   ⏸  19:30   80%  17:00",
             ]
         );
         let lines = fitting_lines(&three_logins(), 35, NOW, RIGA);
@@ -525,9 +520,9 @@ mod tests {
             texts(&three_logins(), 30),
             [
                 "        5ч  сброс   нед  сброс",
-                "claude  9%  23:40   65%  пт 09",
-                "cc       –          99%  чт 21",
-                "cc-2     ⏸  19:30   80%  пт 14",
+                "claude  9%  23:40   65%  11.12",
+                "cc       –          99%  10.12",
+                "cc-2     ⏸  19:30   80%  17:00",
             ]
         );
         assert_eq!(
@@ -590,7 +585,7 @@ mod tests {
             limited_until: Some(NOW + 2 * DAY_SECS),
             ..login("claude-cc", 1)
         };
-        assert_eq!(texts(&[weekly], 35)[1], " claude-cc   ⏸  ср 12     –");
+        assert_eq!(texts(&[weekly], 35)[1], " claude-cc   ⏸  09.12     –");
         let passed = LoginStatus {
             five_hour_percent: Some(97),
             five_hour_resets_at: Some(NOW - 60),
@@ -599,6 +594,15 @@ mod tests {
             ..login("claude", 1)
         };
         assert_eq!(texts(&[passed], 35)[1], " claude   –          40%  13.12");
+    }
+
+    #[test]
+    fn a_week_reset_shows_a_clock_only_later_today() {
+        let late = NOW + 11 * HOUR + 23 * 60;
+        let resets = |at: u64| week_resets(at, late, RIGA);
+        assert_eq!(resets(late + 30 * 60), "23:53");
+        assert_eq!(resets(late + 3 * HOUR + 37 * 60), "08.12");
+        assert_eq!(resets(late + DAY_SECS + 3 * HOUR + 37 * 60), "09.12");
     }
 
     #[test]
