@@ -533,7 +533,8 @@ either `key` or `all: true`. `agent.closed.add` takes `agents` kept elsewhere
 (the TUI hands over the ones an older build saved in its layout file) and skips
 those running now or already listed. `agent.reopen` with `key` opens the agent
 in a new tab of its workspace, named as the entry, and types its resume
-command; `login` runs it under another Claude login instead. It also still
+command prefixed with `AGENTS_CHANNEL=1`, which turns on the local agents bus
+channel; `login` runs it under another Claude login instead. It also still
 takes `workspace_id`, `cwd`, `argv` and `label` directly.
 
 ## Plugin APIs

@@ -29,6 +29,9 @@ const AFTER_EXIT: Duration = Duration::from_millis(400);
 /// A limit is given this long past its reset before the continue prompt.
 const CONTINUE_GRACE_SECS: u64 = 60;
 const DEFAULT_CONTINUE_TEXT: &str = "continue";
+/// Turns on the local agents bus channel for a reopened agent: a person is
+/// there to confirm its dialog, unlike at a restore.
+const REOPEN_CHANNEL_ENV: &str = "AGENTS_CHANNEL=1";
 /// Lines of a pane's recent text read for an exited session.
 const SWEEP_LINES: usize = 60;
 
@@ -246,9 +249,7 @@ impl App {
             return response;
         };
         if let Some(runtime) = self.lookup_runtime_sender(ws_idx, pane_id) {
-            let mut input = command;
-            input.push('\r');
-            if let Err(err) = runtime.try_send_bytes(Bytes::from(input)) {
+            if let Err(err) = runtime.try_send_bytes(Bytes::from(reopen_input(&command))) {
                 return encode_error(id, "agent_reopen_failed", err.to_string());
             }
         }
@@ -550,6 +551,11 @@ impl App {
     }
 }
 
+/// What a reopen types into its new tab's shell.
+fn reopen_input(command: &str) -> String {
+    format!("{REOPEN_CHANNEL_ENV} {command}\r")
+}
+
 /// What is typed in Claude's prompt box (the line starting with ❯ in the last
 /// lines of the screen), or None when no prompt box shows.
 fn claude_prompt_line(screen: &str) -> Option<String> {
@@ -569,6 +575,14 @@ fn not_found(id: String, pane_id: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reopen_starts_the_agent_on_the_bus_channel() {
+        assert_eq!(
+            reopen_input("claude-cc --resume abc"),
+            "AGENTS_CHANNEL=1 claude-cc --resume abc\r"
+        );
+    }
 
     #[test]
     fn reads_the_prompt_box() {
