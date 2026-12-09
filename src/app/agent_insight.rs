@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use super::App;
-use crate::agent_insight::{AgentInsightState, LimitHit, LoginStatus};
+use crate::agent_insight::{AgentInsightState, LimitHit, LoginStatus, UsageRecords, UsageWindow};
 use crate::api::schema::{AgentInsightInfo, AgentInsightLimit, AgentInsightLimitKind};
 
 const REFRESH_EVERY: Duration = Duration::from_secs(2);
@@ -28,6 +28,8 @@ pub(crate) struct AgentInsightTimers {
     last_reread: Option<Instant>,
     logins: Vec<String>,
     logins_read_at: Option<Instant>,
+    usage_records: UsageRecords,
+    usage_records_read_at: Option<Instant>,
 }
 
 impl AgentInsightTimers {
@@ -164,6 +166,14 @@ impl App {
                 changed = true;
             }
         }
+        if self
+            .agent_insight
+            .usage_records_read_at
+            .is_none_or(|at| now.duration_since(at) >= USAGE_REREAD)
+        {
+            self.agent_insight.usage_records_read_at = Some(now);
+            changed |= self.agent_insight.usage_records.refresh(&home);
+        }
         self.agent_insight.next_refresh = if followups {
             Some(now + FOLLOWUP_EVERY)
         } else {
@@ -172,17 +182,26 @@ impl App {
         changed
     }
 
-    /// The logins a Claude agent can be relaunched under, with what is known of
-    /// their limits from the agents running under them now.
+    /// The logins a Claude agent can be relaunched under, with their usage from
+    /// every session's record and the limits their running agents hit.
     pub(crate) fn claude_login_statuses(&self) -> Vec<LoginStatus> {
         let now = crate::pane_todo::unix_now();
         let mut statuses = self
             .agent_insight
             .logins
             .iter()
-            .map(|login| LoginStatus {
-                login: login.clone(),
-                ..LoginStatus::default()
+            .map(|login| {
+                let usage = self.agent_insight.usage_records.of_login(login);
+                let five_hour = UsageWindow::current(usage.five_hour, now);
+                let week = UsageWindow::current(usage.week, now);
+                LoginStatus {
+                    login: login.clone(),
+                    five_hour_percent: five_hour.map(|window| window.percent),
+                    five_hour_resets_at: five_hour.map(|window| window.resets_at),
+                    week_percent: week.map(|window| window.percent),
+                    week_resets_at: week.map(|window| window.resets_at),
+                    ..LoginStatus::default()
+                }
             })
             .collect::<Vec<_>>();
         for terminal in self.state.terminals.values() {
@@ -196,17 +215,6 @@ impl App {
                 continue;
             };
             status.agents += 1;
-            if let Some(usage) = terminal.insight.usage {
-                let newer = status
-                    .five_hour_resets_at
-                    .is_none_or(|_| usage.five_hour_percent >= status.five_hour_percent);
-                if newer {
-                    status.five_hour_percent = usage.five_hour_percent;
-                    status.five_hour_resets_at = usage.five_hour_resets_at;
-                    status.week_percent = usage.week_percent.or(status.week_percent);
-                    status.week_resets_at = usage.week_resets_at.or(status.week_resets_at);
-                }
-            }
             match terminal.insight.insight.limit {
                 Some(crate::agent_insight::LimitHit::Login) => status.login_expired = true,
                 Some(hit @ crate::agent_insight::LimitHit::Usage { resets_at })
@@ -421,4 +429,91 @@ fn file_stamp(path: &Path) -> Option<(u64, std::time::SystemTime)> {
             metadata.modified().unwrap_or(std::time::UNIX_EPOCH),
         )
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        agent_insight::UsageRecord,
+        config::Config,
+        detect::{Agent, AgentState},
+        workspace::Workspace,
+    };
+
+    struct TempHome(PathBuf);
+
+    impl Drop for TempHome {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn write_week(dir: &Path, session: &str, percent: u8, resets_at: u64) {
+        let record = serde_json::json!({
+            "recorded_at": crate::pane_todo::unix_now(),
+            "session_id": session,
+            "login": "claude",
+            "seven_day": {"used_percentage": percent, "resets_at": resets_at},
+        });
+        std::fs::write(dir.join(format!("{session}.json")), record.to_string()).unwrap();
+    }
+
+    #[test]
+    fn a_login_shows_the_highest_week_of_all_its_sessions_not_only_running_ones() {
+        let home = TempHome(std::env::temp_dir().join(format!(
+            "herdr-login-statuses-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        )));
+        let usage = home.0.join(".claude-per/usage");
+        std::fs::create_dir_all(&usage).unwrap();
+        let resets_at = crate::pane_todo::unix_now() + 86_400;
+        write_week(&usage, "idle", 88, resets_at);
+        write_week(&usage, "elsewhere", 100, resets_at);
+
+        let (_api_tx, api_rx) = tokio::sync::mpsc::unbounded_channel();
+        let mut app = App::new(
+            &Config::default(),
+            crate::app::AppPolicy::TEST,
+            None,
+            api_rx,
+            crate::api::EventHub::default(),
+        );
+        app.state.workspaces = vec![Workspace::test_new("agent")];
+        app.state.ensure_test_terminals();
+        let terminal = app.state.terminals.values_mut().next().unwrap();
+        terminal.set_detected_state(Some(Agent::Claude), AgentState::Idle);
+        assert!(terminal.record_reported_resume(
+            "herdr:claude",
+            "claude",
+            None,
+            vec!["claude".into(), "--resume".into(), "idle".into()],
+        ));
+        terminal.insight.session_id = Some("idle".into());
+        terminal.insight.usage = Some(UsageRecord {
+            week_percent: Some(88),
+            week_resets_at: Some(resets_at),
+            ..UsageRecord::default()
+        });
+        app.agent_insight.logins = vec!["claude".into(), "claude-cc".into()];
+        assert!(app.agent_insight.usage_records.refresh(&home.0));
+
+        assert_eq!(
+            app.claude_login_statuses(),
+            [
+                LoginStatus {
+                    login: "claude".into(),
+                    agents: 1,
+                    week_percent: Some(100),
+                    week_resets_at: Some(resets_at),
+                    ..LoginStatus::default()
+                },
+                LoginStatus {
+                    login: "claude-cc".into(),
+                    ..LoginStatus::default()
+                },
+            ]
+        );
+    }
 }

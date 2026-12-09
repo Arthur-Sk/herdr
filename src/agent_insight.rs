@@ -660,7 +660,10 @@ pub(crate) fn read_usage(home: &Path, session_id: &str) -> Option<UsageRecord> {
 }
 
 fn parse_usage(text: &str) -> Option<UsageRecord> {
-    let value = serde_json::from_str::<serde_json::Value>(text).ok()?;
+    usage_of_value(&serde_json::from_str::<serde_json::Value>(text).ok()?)
+}
+
+fn usage_of_value(value: &serde_json::Value) -> Option<UsageRecord> {
     let percent = |window: &str| {
         value
             .pointer(&format!("/{window}/used_percentage"))
@@ -680,6 +683,120 @@ fn parse_usage(text: &str) -> Option<UsageRecord> {
         week_percent: percent("seven_day"),
         week_resets_at: resets_at("seven_day"),
     })
+}
+
+/// A usage record with the login that wrote it.
+fn parse_login_usage(text: &str) -> Option<(String, UsageRecord)> {
+    let value = serde_json::from_str::<serde_json::Value>(text).ok()?;
+    let login = value.get("login")?.as_str()?.to_owned();
+    Some((login, usage_of_value(&value)?))
+}
+
+/// One rate-limit window of a login: the share used and when it resets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct UsageWindow {
+    pub(crate) percent: u8,
+    pub(crate) resets_at: u64,
+}
+
+impl UsageWindow {
+    /// The window that resets last; within one window the share used only grows.
+    fn fold(known: Option<Self>, percent: Option<u8>, resets_at: Option<u64>) -> Option<Self> {
+        let Some((percent, resets_at)) = percent.zip(resets_at) else {
+            return known;
+        };
+        let seen = Self { percent, resets_at };
+        Some(match known {
+            Some(known) if known.resets_at > resets_at => known,
+            Some(known) if known.resets_at == resets_at => Self {
+                percent: known.percent.max(percent),
+                resets_at,
+            },
+            _ => seen,
+        })
+    }
+
+    /// The window while it has not reset yet.
+    pub(crate) fn current(window: Option<Self>, now: u64) -> Option<Self> {
+        window.filter(|window| window.resets_at > now)
+    }
+}
+
+/// What every usage record of one login says of its limits.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct LoginUsage {
+    pub(crate) five_hour: Option<UsageWindow>,
+    pub(crate) week: Option<UsageWindow>,
+}
+
+impl LoginUsage {
+    fn add(&mut self, record: &UsageRecord) {
+        self.five_hour = UsageWindow::fold(
+            self.five_hour,
+            record.five_hour_percent,
+            record.five_hour_resets_at,
+        );
+        self.week = UsageWindow::fold(self.week, record.week_percent, record.week_resets_at);
+    }
+}
+
+#[derive(Debug)]
+struct UsageFile {
+    stamp: Option<(u64, std::time::SystemTime)>,
+    record: Option<(String, UsageRecord)>,
+}
+
+/// Every session's usage record, in a pane or not; a file is reread only when it changed.
+#[derive(Debug, Default)]
+pub(crate) struct UsageRecords {
+    files: std::collections::HashMap<PathBuf, UsageFile>,
+    by_login: std::collections::HashMap<String, LoginUsage>,
+}
+
+impl UsageRecords {
+    /// Rereads the records that changed. True when a login's usage changed.
+    pub(crate) fn refresh(&mut self, home: &Path) -> bool {
+        let mut files = std::collections::HashMap::with_capacity(self.files.len());
+        for dir in login_config_dirs(home) {
+            let Ok(entries) = std::fs::read_dir(dir.join("usage")) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().is_none_or(|extension| extension != "json") {
+                    continue;
+                }
+                let stamp = std::fs::metadata(&path).ok().map(|metadata| {
+                    (
+                        metadata.len(),
+                        metadata.modified().unwrap_or(std::time::UNIX_EPOCH),
+                    )
+                });
+                let file = match self.files.remove(&path) {
+                    Some(file) if file.stamp == stamp => file,
+                    _ => UsageFile {
+                        stamp,
+                        record: std::fs::read_to_string(&path)
+                            .ok()
+                            .and_then(|text| parse_login_usage(&text)),
+                    },
+                };
+                files.insert(path, file);
+            }
+        }
+        self.files = files;
+        let mut by_login = std::collections::HashMap::<String, LoginUsage>::new();
+        for (login, record) in self.files.values().filter_map(|file| file.record.as_ref()) {
+            by_login.entry(login.clone()).or_default().add(record);
+        }
+        let changed = by_login != self.by_login;
+        self.by_login = by_login;
+        changed
+    }
+
+    pub(crate) fn of_login(&self, login: &str) -> LoginUsage {
+        self.by_login.get(login).copied().unwrap_or_default()
+    }
 }
 
 /// One login as the relaunch picker shows it.
@@ -1441,5 +1558,78 @@ mod tests {
             Some("claude-cc")
         );
         assert_eq!(login_of_argv(&["codex".into()]), None);
+    }
+
+    fn write_record(
+        dir: &Path,
+        session: &str,
+        login: Option<&str>,
+        five_hour: (u8, u64),
+        week: (u8, u64),
+    ) {
+        let mut record = serde_json::json!({
+            "recorded_at": 100,
+            "session_id": session,
+            "five_hour": {"used_percentage": five_hour.0, "resets_at": five_hour.1},
+            "seven_day": {"used_percentage": week.0, "resets_at": week.1},
+        });
+        if let Some(login) = login {
+            record["login"] = login.into();
+        }
+        std::fs::write(dir.join(format!("{session}.json")), record.to_string()).unwrap();
+    }
+
+    fn window(percent: u8, resets_at: u64) -> Option<UsageWindow> {
+        Some(UsageWindow { percent, resets_at })
+    }
+
+    #[test]
+    fn login_usage_is_the_highest_record_of_each_latest_window() {
+        let home = TempHome::new("login-usage");
+        let usage = home.path().join(".claude-per/usage");
+        std::fs::create_dir_all(&usage).unwrap();
+        write_record(&usage, "idle", Some("claude"), (10, 5000), (88, 9000));
+        write_record(&usage, "other", Some("claude"), (0, 5000), (100, 9000));
+        write_record(
+            &usage,
+            "last-window",
+            Some("claude"),
+            (97, 3000),
+            (99, 8000),
+        );
+        write_record(&usage, "cc", Some("claude-cc"), (50, 6000), (3, 9500));
+        write_record(&usage, "no-login", None, (90, 7000), (100, 9900));
+        std::fs::write(usage.join("cc.json.tmp"), "{\"login\":\"claude-cc\"}").unwrap();
+
+        let mut records = UsageRecords::default();
+        assert!(records.refresh(home.path()));
+        assert_eq!(
+            records.of_login("claude"),
+            LoginUsage {
+                five_hour: window(10, 5000),
+                week: window(100, 9000),
+            }
+        );
+        assert_eq!(
+            records.of_login("claude-cc"),
+            LoginUsage {
+                five_hour: window(50, 6000),
+                week: window(3, 9500),
+            }
+        );
+        assert_eq!(records.of_login("claude-cc-2"), LoginUsage::default());
+        assert!(!records.refresh(home.path()));
+
+        write_record(&usage, "cc", Some("claude-cc"), (50, 6000), (45, 9500));
+        std::fs::remove_file(usage.join("other.json")).unwrap();
+        assert!(records.refresh(home.path()));
+        assert_eq!(records.of_login("claude").week, window(88, 9000));
+        assert_eq!(records.of_login("claude-cc").week, window(45, 9500));
+
+        assert_eq!(
+            UsageWindow::current(window(88, 9000), 8999),
+            window(88, 9000)
+        );
+        assert_eq!(UsageWindow::current(window(88, 9000), 9000), None);
     }
 }
