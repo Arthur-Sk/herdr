@@ -586,10 +586,314 @@ fn closed_agents_merge_like_the_rest_of_the_layout() {
     };
     let mut base = SidebarFolders::default();
     base.closed.insert("a".into(), closed("a"));
+    base.closed_folders.insert("a".into(), "Ops".into());
     let mut ours = base.clone();
     ours.closed.remove("a");
+    ours.closed_folders.remove("a");
     let mut theirs = base.clone();
     theirs.closed.insert("b".into(), closed("b"));
+    theirs.closed_folders.insert("b".into(), "Dev".into());
     let merged = SidebarFolders::merged(&base, ours, theirs);
     assert_eq!(merged.closed.keys().collect::<Vec<_>>(), ["b"]);
+    assert_eq!(merged.closed_folders.keys().collect::<Vec<_>>(), ["b"]);
+}
+
+/// A client whose server keeps the closed agents, at list revision `revision`.
+fn server_keeping_closed(agents: Vec<ClientShellAgent>, revision: &str) -> ClientShellState {
+    let mut state = state_with(agents);
+    state.set_endpoint_methods(Some(
+        [
+            "pane.focus",
+            "pane.agent.act",
+            "agent.sweep",
+            "agent.reopen",
+            "agent.closed.list",
+            "agent.closed.forget",
+            "agent.closed.add",
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+    ));
+    set_closed_revision(&mut state, revision);
+    state
+}
+
+fn set_closed_revision(state: &mut ClientShellState, revision: &str) {
+    let mut projected = state.snapshot.as_deref().cloned().expect("snapshot");
+    projected.workspaces[0].tokens = vec![token(crate::closed_agents::REVISION_TOKEN, revision)];
+    state.set_snapshot(Box::new(projected));
+}
+
+fn closed_info(session: &str, title: &str, ago: u64) -> crate::api::schema::ClosedAgentInfo {
+    crate::api::schema::ClosedAgentInfo {
+        pane_id: "pane_9".into(),
+        workspace_id: "ws_1".into(),
+        title: title.into(),
+        cwd: "/repo".into(),
+        argv: vec!["claude-cc".into(), "--resume".into(), session.into()],
+        closed_at: crate::pane_todo::unix_now() - ago,
+    }
+}
+
+fn tick(state: &mut ClientShellState) -> Vec<(String, Method)> {
+    let mut outcome = ClientShellInput::default();
+    state.tick_closed_agents(&mut outcome);
+    requests(&outcome)
+}
+
+fn answer_closed(
+    state: &mut ClientShellState,
+    request_id: &str,
+    agents: Vec<crate::api::schema::ClosedAgentInfo>,
+) {
+    state.handle_endpoint_result(
+        "boot-1",
+        request_id,
+        Ok(crate::api::schema::ResponseResult::ClosedAgents { agents }),
+    );
+}
+
+fn open_closed_group(state: &mut ClientShellState) {
+    screen(state);
+    let (head, _) = *state
+        .hits
+        .agent_groups
+        .iter()
+        .find(|(_, head)| head.label() == "closed")
+        .expect("closed head");
+    for kind in [
+        MouseEventKind::Down(MouseButton::Left),
+        MouseEventKind::Up(MouseButton::Left),
+    ] {
+        mouse(state, kind, (head.x + 3, head.y));
+    }
+}
+
+#[test]
+fn the_closed_group_shows_the_servers_list_read_again_when_it_changes() {
+    let mut state = server_keeping_closed(vec![claude(1, AgentStatus::Idle, &[])], "1");
+    let [(request_id, Method::AgentClosedList(_))] = &tick(&mut state)[..] else {
+        panic!("expected agent.closed.list");
+    };
+    answer_closed(
+        &mut state,
+        request_id,
+        vec![
+            closed_info("b", "Newer agent", 60),
+            closed_info("a", "Older agent", 7200),
+        ],
+    );
+    assert!(
+        tick(&mut state).is_empty(),
+        "the same revision is read once"
+    );
+
+    let text = screen(&mut state);
+    assert!(text.contains("▸ × closed 2"), "{text}");
+    open_closed_group(&mut state);
+    let text = screen(&mut state);
+    let newer = text.find("Newer agent").expect("newer row");
+    let older = text.find("Older agent").expect("older row");
+    assert!(newer < older, "{text}");
+
+    set_closed_revision(&mut state, "2");
+    assert!(matches!(
+        &tick(&mut state)[..],
+        [(_, Method::AgentClosedList(_))]
+    ));
+}
+
+#[test]
+fn a_closed_agent_reopens_by_its_key_and_is_forgotten_on_the_server() {
+    let mut state = server_keeping_closed(vec![claude(1, AgentStatus::Idle, &[])], "1");
+    let (request_id, _) = tick(&mut state).remove(0);
+    answer_closed(
+        &mut state,
+        &request_id,
+        vec![
+            closed_info("5b1c", "Fix the parser", 60),
+            closed_info("77aa", "Write the docs", 120),
+        ],
+    );
+    open_closed_group(&mut state);
+    screen(&mut state);
+
+    let (row, key) = state.hits.closed_agents[0].clone();
+    assert_eq!(key, "5b1c");
+    let outcome = mouse(
+        &mut state,
+        MouseEventKind::Down(MouseButton::Left),
+        (row.x + 3, row.y),
+    );
+    let [(request_id, Method::AgentReopen(params))] = &requests(&outcome)[..] else {
+        panic!("expected agent.reopen, got {:?}", outcome.actions);
+    };
+    assert_eq!(params.key.as_deref(), Some("5b1c"));
+    assert_eq!(params.login, None);
+    assert_eq!(params.workspace_id.as_deref(), Some("ws_1"));
+    assert_eq!(params.label.as_deref(), Some("Fix the parser"));
+    state.handle_endpoint_result(
+        "boot-1",
+        request_id,
+        Ok(crate::api::schema::ResponseResult::Ok {}),
+    );
+    assert_eq!(state.closed_agents.agents.len(), 1);
+
+    screen(&mut state);
+    let (row, _) = state.hits.closed_agents[0];
+    mouse(
+        &mut state,
+        MouseEventKind::Down(MouseButton::Right),
+        (row.x + 3, row.y),
+    );
+    let outcome = choose(&mut state, ClientContextMenuAction::Forget);
+    let [(_, Method::AgentClosedForget(params))] = &requests(&outcome)[..] else {
+        panic!("expected agent.closed.forget, got {:?}", outcome.actions);
+    };
+    assert_eq!(params.key.as_deref(), Some("77aa"));
+    assert!(!params.all);
+    assert!(state.closed_agents.agents.is_empty());
+    assert!(!screen(&mut state).contains("closed"));
+}
+
+#[test]
+fn closed_agents_the_layout_file_kept_move_to_the_server_once() {
+    use super::folders::ClosedAgent;
+
+    let mut state = server_keeping_closed(Vec::new(), "1");
+    state.folders.create("Ops");
+    state.folders.closed.insert(
+        "old".into(),
+        ClosedAgent {
+            title: "Kept by an older build".into(),
+            workspace_id: "ws_1".into(),
+            cwd: "/repo".into(),
+            argv: vec!["claude".into(), "--resume".into(), "old".into()],
+            closed_at: 100,
+            folder: Some("Ops".into()),
+        },
+    );
+    let sent = tick(&mut state);
+    let [(list_id, Method::AgentClosedList(_)), (add_id, Method::AgentClosedAdd(params))] =
+        &sent[..]
+    else {
+        panic!("expected a list read and an add, got {sent:?}");
+    };
+    assert_eq!(params.agents.len(), 1);
+    assert_eq!(params.agents[0].argv, ["claude", "--resume", "old"]);
+    assert_eq!(params.agents[0].closed_at, 100);
+    assert!(tick(&mut state).is_empty(), "one hand-over at a time");
+
+    let mut moved = closed_info("old", "Kept by an older build", 0);
+    moved.closed_at = 100;
+    answer_closed(&mut state, list_id, Vec::new());
+    answer_closed(&mut state, add_id, vec![moved]);
+    assert!(state.folders.closed.is_empty());
+    assert_eq!(
+        state.folders.closed_folders.get("old").map(String::as_str),
+        Some("Ops")
+    );
+    assert!(tick(&mut state).is_empty());
+    let text = screen(&mut state);
+    assert!(text.contains("▸ × closed 1"), "{text}");
+}
+
+#[test]
+fn a_server_refusing_the_layout_files_closed_agents_leaves_them_shown() {
+    use super::folders::ClosedAgent;
+
+    let mut state = server_keeping_closed(Vec::new(), "1");
+    state.folders.closed.insert(
+        "old".into(),
+        ClosedAgent {
+            title: "Kept by an older build".into(),
+            workspace_id: "ws_1".into(),
+            cwd: "/repo".into(),
+            argv: vec!["claude".into(), "--resume".into(), "old".into()],
+            closed_at: 100,
+            folder: None,
+        },
+    );
+    let sent = tick(&mut state);
+    let (add_id, _) = sent
+        .iter()
+        .find(|(_, method)| matches!(method, Method::AgentClosedAdd(_)))
+        .expect("an add");
+    state.handle_endpoint_result(
+        "boot-1",
+        add_id,
+        Err(ClientShellEndpointError {
+            code: Some("internal".into()),
+            message: "refused".into(),
+        }),
+    );
+    assert!(tick(&mut state).is_empty(), "not asked again");
+    assert!(state.folders.closed.contains_key("old"));
+    let text = screen(&mut state);
+    assert!(text.contains("▸ × closed 1"), "{text}");
+}
+
+#[test]
+fn an_agent_closed_with_its_space_stays_in_the_folder_it_sat_in() {
+    let resume = r#"["claude-cc","--resume","5b1c"]"#;
+    let mut agent = claude(
+        1,
+        AgentStatus::Idle,
+        &[(crate::agent_insight::RESUME_TOKEN, resume)],
+    );
+    agent.pane_id = "ws_2:p1".into();
+    agent.workspace_id = "ws_2".into();
+    let mut state = server_keeping_closed(vec![agent], "1");
+    let mut projected = state.snapshot.as_deref().cloned().expect("snapshot");
+    let mut second = projected.workspaces[0].clone();
+    second.workspace_id = "ws_2".into();
+    projected.workspaces.push(second);
+    state.set_snapshot(Box::new(projected));
+    let (request_id, _) = tick(&mut state).remove(0);
+    answer_closed(&mut state, &request_id, Vec::new());
+    state.folders.create("Ops");
+    state.folders.file_agent("ws_2:p1", "ws_2", Some("Ops"));
+
+    let mut projected = state.snapshot.as_deref().cloned().expect("snapshot");
+    projected.agents.clear();
+    projected.workspaces.truncate(1);
+    projected.workspaces[0].tokens = vec![token(crate::closed_agents::REVISION_TOKEN, "2")];
+    state.set_snapshot(Box::new(projected));
+    assert_eq!(state.folders.agent_folder("ws_2:p1", "ws_2"), None);
+
+    let (request_id, _) = tick(&mut state).remove(0);
+    let mut gone = closed_info("5b1c", "Fix the parser", 5);
+    gone.pane_id = "ws_2:p1".into();
+    gone.workspace_id = "ws_2".into();
+    answer_closed(&mut state, &request_id, vec![gone]);
+    assert_eq!(
+        state.folders.closed_folders.get("5b1c").map(String::as_str),
+        Some("Ops")
+    );
+}
+
+#[test]
+fn undo_leaves_the_closed_agents_alone() {
+    use super::folders::ClosedAgent;
+
+    let mut state = state_with(vec![claude(1, AgentStatus::Idle, &[])]);
+    let mut outcome = ClientShellInput::default();
+    state.folders.file_space("ws_1", Some("A"));
+    state.persist_chrome_preferences(&mut outcome);
+    state.folders.closed.insert(
+        "a".into(),
+        ClosedAgent {
+            title: "a".into(),
+            workspace_id: "ws_1".into(),
+            cwd: "/repo".into(),
+            argv: vec!["claude".into(), "--resume".into(), "a".into()],
+            closed_at: 1,
+            folder: None,
+        },
+    );
+    state.persist_chrome_preferences(&mut outcome);
+
+    state.undo_layout(&mut outcome);
+    assert_eq!(state.folders.space_folder("ws_1"), None);
+    assert!(state.folders.closed.contains_key("a"));
 }

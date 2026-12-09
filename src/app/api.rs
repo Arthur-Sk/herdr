@@ -363,6 +363,7 @@ impl App {
         }
         if checkpointed_pane_exit {
             self.finish_checkpointed_pane_exit();
+            self.forget_gone_claude_terminals();
         }
         if let Some(agents) = manifest_update_agents {
             self.reset_agent_detection_for_agents(&agents);
@@ -1200,6 +1201,13 @@ impl App {
             Method::PaneAgentAct(params) => return self.handle_pane_agent_act(request.id, params),
             Method::AgentSweep(params) => return self.handle_agent_sweep(request.id, params),
             Method::AgentReopen(params) => return self.handle_agent_reopen(request.id, params),
+            Method::AgentClosedList(_) => return self.handle_agent_closed_list(request.id),
+            Method::AgentClosedForget(params) => {
+                return self.handle_agent_closed_forget(request.id, params);
+            }
+            Method::AgentClosedAdd(params) => {
+                return self.handle_agent_closed_add(request.id, params);
+            }
             Method::PaneRead(params) => return self.handle_pane_read(request.id, params),
             Method::PaneReportAgent(params) => {
                 return self.handle_pane_report_agent(request.id, params);

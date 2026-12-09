@@ -277,10 +277,11 @@ pub(super) struct ShellRenderState<'a> {
 }
 
 /// What the sidebar needs to draw folders: the folders (None in sidebars
-/// without them), the filter in effect and an ongoing drag.
+/// without them), the closed agents, the filter in effect and an ongoing drag.
 #[derive(Clone, Default)]
 pub(super) struct SidebarFolderView<'a> {
     pub(super) folders: Option<&'a super::folders::SidebarFolders>,
+    pub(super) closed: &'a [super::folders::ClosedAgentEntry],
     pub(super) filter: super::folders::SidebarFilter,
     /// The filter as typed, shown in the spaces header.
     pub(super) filter_text: &'a str,
@@ -293,12 +294,14 @@ pub(super) struct SidebarFolderView<'a> {
 
 pub(super) fn sidebar_folder_view<'a>(
     folders: Option<&'a super::folders::SidebarFolders>,
+    closed: &'a [super::folders::ClosedAgentEntry],
     filter: super::folders::SidebarFilter,
     filter_text: &'a str,
     drag: Option<&'a ClientChromeDrag>,
 ) -> SidebarFolderView<'a> {
     let mut view = SidebarFolderView {
         folders,
+        closed,
         filter,
         filter_text,
         ..SidebarFolderView::default()

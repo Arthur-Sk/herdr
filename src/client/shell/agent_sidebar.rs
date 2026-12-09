@@ -116,7 +116,7 @@ enum AgentPanelRow {
     /// The head of a group in the views by labels.
     Direction(super::agent_directions::DirectionRow),
     Agent(AgentRow, u16),
-    Closed(String, super::folders::ClosedAgent),
+    Closed(super::folders::ClosedAgentEntry),
     Group {
         head: super::folders::GroupHead,
         count: usize,
@@ -221,37 +221,41 @@ pub(super) fn render_agent_panel(
     let body = Rect::new(area.x, body_y, area.width, area.bottom() - body_y);
 
     let rows = match folders {
-        Some(folders) => super::folders::agent_panel_rows(snapshot, folders, sort, &view.filter)
-            .into_iter()
-            .filter_map(|row| match row {
-                super::folders::AgentListRow::Folder(folder) => Some(AgentPanelRow::Folder(folder)),
-                super::folders::AgentListRow::Direction(head) => {
-                    Some(AgentPanelRow::Direction(head))
-                }
-                super::folders::AgentListRow::Agent { pane_id, depth } => if by_labels {
-                    super::agent_directions::labelled_agent_row(snapshot, &pane_id, config, false)
-                } else {
-                    agent_row(snapshot, &pane_id, config, None)
-                }
-                .map(|row| AgentPanelRow::Agent(row, depth)),
-                super::folders::AgentListRow::Closed { key } => folders
-                    .closed
-                    .get(&key)
-                    .cloned()
-                    .map(|closed| AgentPanelRow::Closed(key, closed)),
-                super::folders::AgentListRow::Group {
-                    head,
-                    count,
-                    status,
-                    collapsed,
-                } => Some(AgentPanelRow::Group {
-                    head,
-                    count,
-                    status,
-                    collapsed,
-                }),
-            })
-            .collect::<Vec<_>>(),
+        Some(folders) => {
+            super::folders::agent_panel_rows(snapshot, folders, sort, &view.filter, view.closed)
+                .into_iter()
+                .filter_map(|row| match row {
+                    super::folders::AgentListRow::Folder(folder) => {
+                        Some(AgentPanelRow::Folder(folder))
+                    }
+                    super::folders::AgentListRow::Direction(head) => {
+                        Some(AgentPanelRow::Direction(head))
+                    }
+                    super::folders::AgentListRow::Agent { pane_id, depth } => if by_labels {
+                        super::agent_directions::labelled_agent_row(
+                            snapshot, &pane_id, config, false,
+                        )
+                    } else {
+                        agent_row(snapshot, &pane_id, config, None)
+                    }
+                    .map(|row| AgentPanelRow::Agent(row, depth)),
+                    super::folders::AgentListRow::Closed(closed) => {
+                        Some(AgentPanelRow::Closed(closed))
+                    }
+                    super::folders::AgentListRow::Group {
+                        head,
+                        count,
+                        status,
+                        collapsed,
+                    } => Some(AgentPanelRow::Group {
+                        head,
+                        count,
+                        status,
+                        collapsed,
+                    }),
+                })
+                .collect::<Vec<_>>()
+        }
         None => agent_rows(snapshot, config, None)
             .into_iter()
             .map(|row| AgentPanelRow::Agent(row, 0))
@@ -316,8 +320,8 @@ pub(super) fn render_agent_panel(
                 let dragged = view.dragged_agent == Some(row.pane_id.as_str());
                 render_agent_row_at(buffer, rect, row, *depth, dragged, config);
             }
-            AgentPanelRow::Closed(key, closed) => {
-                hits.closed_agents.push((rect, key.clone()));
+            AgentPanelRow::Closed(closed) => {
+                hits.closed_agents.push((rect, closed.key.clone()));
                 render_closed_row(buffer, rect, closed, config);
             }
             AgentPanelRow::Group {
@@ -1192,7 +1196,7 @@ pub(super) const CLOSED_ICON: &str = "×";
 fn render_closed_row(
     buffer: &mut Buffer,
     rect: Rect,
-    closed: &super::folders::ClosedAgent,
+    closed: &super::folders::ClosedAgentEntry,
     config: &ClientShellConfig,
 ) {
     let palette = &config.palette;

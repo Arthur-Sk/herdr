@@ -849,9 +849,37 @@ impl ClientShellState {
             PendingEndpointKind::ReopenAgent { key } => {
                 let mut outcome = ClientShellInput::default();
                 if result.is_ok() {
-                    self.forget_closed_agent(&key, &mut outcome);
+                    self.closed_agents.agents.retain(|agent| {
+                        crate::closed_agents::session_of_argv(&agent.argv) != Some(key.as_str())
+                    });
+                    let removed = self.folders.closed.remove(&key).is_some();
+                    if self.folders.closed_folders.remove(&key).is_some() || removed {
+                        self.persist_chrome_preferences(&mut outcome);
+                    }
                 }
                 return (true, outcome.actions);
+            }
+            PendingEndpointKind::ClosedAgents => {
+                let mut outcome = ClientShellInput::default();
+                if let Ok(crate::api::schema::ResponseResult::ClosedAgents { agents }) = result {
+                    self.receive_closed_agents(agents, &mut outcome);
+                }
+                return (outcome.repaint, outcome.actions);
+            }
+            PendingEndpointKind::MigrateClosedAgents { keys } => {
+                let mut outcome = ClientShellInput::default();
+                self.closed_agents.migrating = false;
+                match result {
+                    Ok(crate::api::schema::ResponseResult::ClosedAgents { agents }) => {
+                        for key in &keys {
+                            self.folders.closed.remove(key);
+                        }
+                        self.receive_closed_agents(agents, &mut outcome);
+                        self.persist_chrome_preferences(&mut outcome);
+                    }
+                    _ => self.closed_agents.migration_refused = true,
+                }
+                return (outcome.repaint, outcome.actions);
             }
             kind => {
                 let mut outcome = ClientShellInput::default();

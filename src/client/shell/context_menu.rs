@@ -454,7 +454,7 @@ impl ClientShellState {
                 next_agent_view: self.next_agent_view(),
                 sweep: self.endpoint_offers("agent.sweep"),
                 undo: !self.layout_undo.is_empty(),
-                closed: !self.folders.closed.is_empty(),
+                closed: self.has_closed_agents(),
             },
             x,
             y,

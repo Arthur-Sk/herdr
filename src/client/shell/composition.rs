@@ -55,6 +55,7 @@ impl ClientShellState {
                     == Some(ClientEndpointStatus::Online)
         });
         let has_folders = self.sidebar_has_folders();
+        let closed_agents = self.closed_agent_entries();
         let sidebar_filter = self.active_sidebar_filter();
         let sidebar_filter_text = self.active_sidebar_filter_text().to_owned();
         let mut render_state = render::ShellRenderState {
@@ -85,6 +86,7 @@ impl ClientShellState {
             workspace_drop_indicator_row: None,
             folder_view: render::sidebar_folder_view(
                 has_folders.then_some(&self.folders),
+                &closed_agents,
                 sidebar_filter,
                 &sidebar_filter_text,
                 None,
@@ -220,6 +222,7 @@ impl ClientShellState {
             _ => (None, None),
         };
         let has_folders = self.sidebar_has_folders();
+        let closed_agents = self.closed_agent_entries();
         let sidebar_filter = self.active_sidebar_filter();
         let sidebar_filter_text = self.active_sidebar_filter_text().to_owned();
         let mut buffer = Buffer::empty(Rect::new(0, 0, cols, rows));
@@ -256,6 +259,7 @@ impl ClientShellState {
                 workspace_drop_indicator_row,
                 folder_view: render::sidebar_folder_view(
                     has_folders.then_some(&self.folders),
+                    &closed_agents,
                     sidebar_filter,
                     &sidebar_filter_text,
                     self.chrome_drag.as_ref(),

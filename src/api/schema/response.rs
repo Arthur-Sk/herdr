@@ -91,7 +91,8 @@ pub enum ResponseResult {
         tab: TabInfo,
         root_pane: PaneInfo,
     },
-    /// Agents whose panes closed (fork: `agent.sweep`, `pane.agent.act` finish).
+    /// Agents whose panes closed (fork: `agent.sweep`, `pane.agent.act` finish,
+    /// `agent.closed.*`, newest first).
     ClosedAgents {
         agents: Vec<super::panes::ClosedAgentInfo>,
     },

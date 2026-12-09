@@ -29,6 +29,9 @@ pub struct SessionSnapshot {
     /// Display labels by agent session id; see `crate::agent_labels`.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub agent_labels: std::collections::BTreeMap<String, crate::agent_labels::StoredAgentLabels>,
+    /// Claude agents whose panes went away, by session id; see `crate::closed_agents`.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub closed_agents: std::collections::BTreeMap<String, crate::closed_agents::ClosedAgentInfo>,
     /// Set once the TODO marks of an older build were pinned; see
     /// `crate::app::AppState::pin_todo_marks`.
     #[serde(default)]
@@ -236,6 +239,8 @@ struct RawSessionSnapshot {
     #[serde(default)]
     agent_labels: std::collections::BTreeMap<String, crate::agent_labels::StoredAgentLabels>,
     #[serde(default)]
+    closed_agents: std::collections::BTreeMap<String, crate::closed_agents::ClosedAgentInfo>,
+    #[serde(default)]
     pins_from_todo: bool,
 }
 
@@ -253,6 +258,7 @@ fn migrate_snapshot(raw: RawSessionSnapshot) -> Result<SessionSnapshot, String> 
         sidebar_section_split: raw.sidebar_section_split,
         collapsed_space_keys: raw.collapsed_space_keys,
         agent_labels: raw.agent_labels,
+        closed_agents: raw.closed_agents,
         pins_from_todo: raw.pins_from_todo,
     })
 }
@@ -326,6 +332,7 @@ pub fn capture(
         sidebar_section_split: None,
         collapsed_space_keys: std::collections::HashSet::new(),
         agent_labels: Default::default(),
+        closed_agents: Default::default(),
         pins_from_todo: true,
     }
 }
@@ -761,6 +768,7 @@ mod tests {
             sidebar_section_split: Some(0.5),
             collapsed_space_keys: std::collections::HashSet::new(),
             agent_labels: Default::default(),
+            closed_agents: Default::default(),
             pins_from_todo: true,
         };
         let json = serde_json::to_string(&snap).unwrap();
@@ -769,6 +777,33 @@ mod tests {
         assert_eq!(restored.active, None);
         assert_eq!(restored.sidebar_width, Some(26));
         assert_eq!(restored.sidebar_section_split, Some(0.5));
+    }
+
+    #[test]
+    fn closed_agents_round_trip_and_older_sessions_have_none() {
+        let older = parse_snapshot(include_str!(
+            "../../tests/fixtures/session/current-herdr-session.json"
+        ))
+        .unwrap();
+        assert!(older.closed_agents.is_empty());
+        assert!(!serde_json::to_string(&older)
+            .unwrap()
+            .contains("closed_agents"));
+
+        let mut snapshot = older;
+        snapshot.closed_agents.insert(
+            "session-a".into(),
+            crate::api::schema::ClosedAgentInfo {
+                pane_id: "w1-2".into(),
+                workspace_id: "w1".into(),
+                title: "auth fix".into(),
+                cwd: "/repo".into(),
+                argv: vec!["claude-cc".into(), "--resume".into(), "session-a".into()],
+                closed_at: 1_765_000_000,
+            },
+        );
+        let restored = parse_snapshot(&serde_json::to_string(&snapshot).unwrap()).unwrap();
+        assert_eq!(restored.closed_agents, snapshot.closed_agents);
     }
 
     #[test]
@@ -856,6 +891,7 @@ mod tests {
             sidebar_section_split: Some(0.5),
             collapsed_space_keys: std::collections::HashSet::new(),
             agent_labels: Default::default(),
+            closed_agents: Default::default(),
             pins_from_todo: true,
             version: SNAPSHOT_VERSION,
         };
@@ -1563,6 +1599,7 @@ mod tests {
             sidebar_section_split: Some(0.5),
             collapsed_space_keys: std::collections::HashSet::new(),
             agent_labels: Default::default(),
+            closed_agents: Default::default(),
             pins_from_todo: true,
         };
 

@@ -5,7 +5,7 @@ use super::{App, SESSION_SAVE_DEBOUNCE};
 enum SessionSaveJob {
     Clear,
     Save {
-        snapshot: crate::persist::SessionSnapshot,
+        snapshot: Box<crate::persist::SessionSnapshot>,
         history: Option<crate::persist::SessionHistorySnapshot>,
     },
 }
@@ -19,6 +19,9 @@ impl App {
     }
 
     pub(crate) fn sync_session_save_schedule(&mut self) {
+        if self.state.session_dirty || self.claude_terminal_gone() {
+            self.sync_closed_agents();
+        }
         if self.state.session_dirty {
             self.state.session_dirty = false;
             self.schedule_session_save();
@@ -49,6 +52,7 @@ impl App {
                 self.state.selected,
             );
             snapshot.agent_labels = self.state.agent_labels.saved().clone();
+            snapshot.closed_agents = self.state.closed_agents.saved().clone();
             let history = self.persist_pane_history.then(|| {
                 crate::persist::capture_history(
                     &snapshot,
@@ -56,7 +60,10 @@ impl App {
                     &self.terminal_runtimes,
                 )
             });
-            SessionSaveJob::Save { snapshot, history }
+            SessionSaveJob::Save {
+                snapshot: Box::new(snapshot),
+                history,
+            }
         }
     }
 

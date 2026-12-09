@@ -59,6 +59,9 @@ pub(super) fn run_agent_command(args: &[String]) -> std::io::Result<i32> {
         Operation::Label(params) => agent_label(params),
         Operation::Labels => agent_labels(),
         Operation::Pin(params) => agent_pin(params),
+        Operation::Closed => agent_closed(Method::AgentClosedList(EmptyParams::default())),
+        Operation::ClosedForget(params) => agent_closed(Method::AgentClosedForget(params)),
+        Operation::ClosedReopen(params) => agent_closed(Method::AgentReopen(params)),
         Operation::Wait(params) => agent_wait(params),
         Operation::Prompt(params) => agent_prompt(params),
         Operation::Start(params) => agent_start(params),
@@ -613,6 +616,13 @@ fn agent_pin(params: crate::api::schema::AgentPinSetParams) -> std::io::Result<i
     super::print_response(&super::send_request(&Request {
         id: "cli:agent:pin".into(),
         method: Method::AgentPinSet(params),
+    })?)
+}
+
+fn agent_closed(method: Method) -> std::io::Result<i32> {
+    super::print_response(&super::send_request(&Request {
+        id: "cli:agent:closed".into(),
+        method,
     })?)
 }
 

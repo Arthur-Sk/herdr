@@ -106,7 +106,7 @@ Raw socket method names use dot notation:
 | Pane | `pane.split`, `pane.swap`, `pane.move`, `pane.zoom`, `pane.layout`, `pane.process_info`, `pane.neighbor`, `pane.edges`, `pane.focus_direction`, `pane.resize`, `pane.list`, `pane.current`, `pane.get`, `pane.rename`, `pane.send_text`, `pane.send_keys`, `pane.send_input`, `pane.read`, `pane.report_agent`, `pane.report_agent_session`, `pane.report_metadata`, `pane.clear_agent_authority`, `pane.release_agent`, `pane.close`, `pane.wait_for_output` |
 | Popup | `popup.close` |
 | Layout | `layout.export`, `layout.apply`, `layout.set_split_ratio` |
-| Agent | `agent.list`, `agent.get`, `agent.read`, `agent.explain`, `agent.send_keys`, `agent.prompt`, `agent.wait`, `agent.rename`, `agent.focus`, `agent.start`, `agent.view.set`, `agent.view.clear`, `agent.labels.set`, `agent.labels.list`, `agent.pin.set` |
+| Agent | `agent.list`, `agent.get`, `agent.read`, `agent.explain`, `agent.send_keys`, `agent.prompt`, `agent.wait`, `agent.rename`, `agent.focus`, `agent.start`, `agent.view.set`, `agent.view.clear`, `agent.labels.set`, `agent.labels.list`, `agent.pin.set`, `agent.reopen`, `agent.closed.list`, `agent.closed.forget`, `agent.closed.add` |
 | Events | `events.subscribe`, `events.wait` |
 | Integrations | `integration.install`, `integration.uninstall` |
 | Plugins | `plugin.link`, `plugin.list`, `plugin.unlink`, `plugin.enable`, `plugin.disable`, `plugin.action.list`, `plugin.action.invoke`, `plugin.log.list`, `plugin.pane.open`, `plugin.pane.focus`, `plugin.pane.close` |
@@ -504,6 +504,37 @@ The first start of a build with pins pins every pane marked TODO, once.
 The response uses `type: "agent_pins"` with `pinned`, the pane ids of the
 pinned agents in order. `agent.get` and `agent.list` report `pinned: true` for a
 pinned agent.
+
+## Closed agents
+
+The server keeps the Claude agents whose panes went away, so they can be opened
+again. An agent counts once its pane reported how to resume it
+(`pane.report_agent_session` with a resume command whose program is `claude` or
+`claude-<login>`). It is recorded when its pane closes by any path (a tab, pane
+or workspace close, from the TUI or the CLI, or a sweep) and when its Claude
+process exits while the pane stays. Panes lost with the server's host are not
+recorded: they come back on restore. Each entry is kept under its Claude
+session id with the tab's name or the session's title, the workspace, the
+working directory, the resume command and when it closed. The list is saved
+with the session, survives restarts and live handoffs, and keeps the newest
+100. An agent leaves the list when its session runs in a pane again or when it
+is reopened.
+
+```json
+{"id":"closed","method":"agent.closed.list","params":{}}
+{"id":"forget","method":"agent.closed.forget","params":{"key":"5b1c…"}}
+{"id":"forget_all","method":"agent.closed.forget","params":{"all":true}}
+{"id":"reopen","method":"agent.reopen","params":{"key":"5b1c…","login":"claude-cc"}}
+```
+
+`agent.closed.list`, `agent.closed.forget` and `agent.closed.add` answer with
+`type: "closed_agents"` and `agents`, newest first. `agent.closed.forget` takes
+either `key` or `all: true`. `agent.closed.add` takes `agents` kept elsewhere
+(the TUI hands over the ones an older build saved in its layout file) and skips
+those running now or already listed. `agent.reopen` with `key` opens the agent
+in a new tab of its workspace, named as the entry, and types its resume
+command; `login` runs it under another Claude login instead. It also still
+takes `workspace_id`, `cwd`, `argv` and `label` directly.
 
 ## Plugin APIs
 

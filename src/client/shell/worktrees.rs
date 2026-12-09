@@ -541,7 +541,9 @@ impl ClientShellState {
                 | PendingEndpointKind::CopyMotion { .. }
                 | PendingEndpointKind::CopySearch { .. }
                 | PendingEndpointKind::CloseAgents { .. }
-                | PendingEndpointKind::ReopenAgent { .. },
+                | PendingEndpointKind::ReopenAgent { .. }
+                | PendingEndpointKind::ClosedAgents
+                | PendingEndpointKind::MigrateClosedAgents { .. },
                 Err(_),
             ) => true,
         }

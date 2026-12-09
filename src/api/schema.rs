@@ -124,6 +124,9 @@ operations::define_operations! {
     PaneAgentAct(PaneAgentActParams) => "pane.agent.act", true, true;
     AgentSweep(AgentSweepParams) => "agent.sweep", true, true;
     AgentReopen(AgentReopenParams) => "agent.reopen", true, true;
+    AgentClosedList(EmptyParams) => "agent.closed.list", false, true;
+    AgentClosedForget(AgentClosedForgetParams) => "agent.closed.forget", true, true;
+    AgentClosedAdd(AgentClosedAddParams) => "agent.closed.add", true, true;
     PaneSendText(PaneSendTextParams) => "pane.send_text", false, false;
     PaneSendKeys(PaneSendKeysParams) => "pane.send_keys", false, false;
     PaneSendInput(PaneSendInputParams) => "pane.send_input", false, false;

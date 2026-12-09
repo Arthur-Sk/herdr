@@ -416,15 +416,41 @@ pub struct AgentSweepParams {
 }
 
 /// Opens a closed agent again: a new tab that resumes its session (fork).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+/// With `key`, the server's closed agent of that Claude session; the other
+/// fields are used only when the server does not know it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AgentReopenParams {
+    /// The Claude session id of an agent in `agent.closed.list`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// The login (`claude` or `claude-<id>`) to reopen under instead of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub login: Option<String>,
     /// Where the tab opens; the focused workspace when missing or gone.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_id: Option<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub cwd: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub argv: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
+}
+
+/// Forgets one closed agent, or all of them (fork).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AgentClosedForgetParams {
+    /// The Claude session id of the agent to forget.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    #[serde(default, skip_serializing_if = "crate::api::schema::is_false")]
+    pub all: bool,
+}
+
+/// Adds closed agents kept elsewhere to the server's list (fork).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct AgentClosedAddParams {
+    pub agents: Vec<ClosedAgentInfo>,
 }
 
 /// An agent whose pane closed, with what resumes it (fork).

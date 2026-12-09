@@ -91,6 +91,7 @@ impl ClientShellState {
             &self.folders,
             self.config.agent_panel_sort,
             &self.active_sidebar_filter(),
+            &[],
         )
             .iter()
             .position(|row| {
@@ -369,6 +370,7 @@ impl ClientShellState {
                 &self.folders,
                 self.config.agent_panel_sort,
                 &filter,
+                &[],
             )
             .into_iter()
             .filter_map(|row| match row {
@@ -383,7 +385,7 @@ impl ClientShellState {
                 folders::AgentListRow::Folder(_)
                 | folders::AgentListRow::Direction(_)
                 | folders::AgentListRow::Group { .. }
-                | folders::AgentListRow::Closed { .. } => None,
+                | folders::AgentListRow::Closed(_) => None,
             })
             .collect(),
         }

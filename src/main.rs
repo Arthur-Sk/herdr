@@ -22,6 +22,7 @@ mod build_info;
 mod checksum;
 mod cli;
 mod client;
+mod closed_agents;
 mod config;
 mod copy_mode;
 mod detect;

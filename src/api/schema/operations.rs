@@ -198,6 +198,8 @@ mod tests {
             "pane.agent.act",
             "agent.sweep",
             "agent.reopen",
+            "agent.closed.forget",
+            "agent.closed.add",
             "pane.report_agent",
             "pane.report_agent_session",
             "pane.report_metadata",

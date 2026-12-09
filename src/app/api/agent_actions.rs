@@ -2,7 +2,7 @@
 //! question, relaunches an agent under another login, sends a prompt once a
 //! usage limit lifts, submits a command, or finishes an agent and closes its
 //! pane; `agent.sweep` closes panes that exited sessions left behind and
-//! `agent.reopen` opens such an agent again.
+//! `agent.reopen` opens a closed agent again (see `crate::closed_agents`).
 //!
 //! Typing into Claude is done only while it waits with an empty prompt, so a
 //! draft the person left there is never sent along.
@@ -155,8 +155,8 @@ impl App {
                 continue;
             };
             if record.title.is_empty() {
-                record.title = transcript_title_of(&exited.session_id)
-                    .unwrap_or_else(|| format!("claude {}", &exited.session_id[..8]));
+                record.title =
+                    super::super::closed_agents::closed_agent_title(None, None, &exited.session_id);
             }
             if !params.dry_run {
                 // Ids of later panes stay valid: each is parsed again.
@@ -166,13 +166,51 @@ impl App {
                 if self.close_pane(id.clone(), &target).is_err() {
                     continue;
                 }
+                if !self.state.closed_agents.contains(&exited.session_id) {
+                    self.state
+                        .closed_agents
+                        .insert(exited.session_id.clone(), record.clone());
+                    self.state.mark_session_dirty();
+                }
             }
             closed.push(record);
         }
         encode_success(id, ResponseResult::ClosedAgents { agents: closed })
     }
 
-    pub(crate) fn handle_agent_reopen(&mut self, id: String, params: AgentReopenParams) -> String {
+    pub(crate) fn handle_agent_reopen(
+        &mut self,
+        id: String,
+        mut params: AgentReopenParams,
+    ) -> String {
+        match params
+            .key
+            .as_deref()
+            .map(|key| self.state.closed_agents.get(key).cloned())
+        {
+            Some(Some(known)) => {
+                params.workspace_id = Some(known.workspace_id);
+                params.cwd = known.cwd;
+                params.argv = known.argv;
+                params.label = Some(known.title);
+            }
+            Some(None) if params.argv.is_empty() => {
+                return encode_error(id, "closed_agent_not_found", "no such closed agent");
+            }
+            _ => {}
+        }
+        if let Some(login) = params.login.take() {
+            if crate::agent_insight::login_of_argv(std::slice::from_ref(&login)).is_none() {
+                return encode_error(
+                    id,
+                    "invalid_login",
+                    format!("{login} is not a Claude login"),
+                );
+            }
+            if let Some(program) = params.argv.first_mut() {
+                *program = login;
+            }
+        }
         if params.argv.is_empty() || crate::agent_insight::login_of_argv(&params.argv).is_none() {
             return encode_error(id, "invalid_argv", "only a Claude command can be reopened");
         }
@@ -191,7 +229,7 @@ impl App {
                     .is_dir()
                     .then(|| params.cwd.clone()),
                 focus: true,
-                label: params.label,
+                label: params.label.filter(|label| !label.trim().is_empty()),
                 env: Default::default(),
             },
         );
@@ -213,6 +251,12 @@ impl App {
             if let Err(err) = runtime.try_send_bytes(Bytes::from(input)) {
                 return encode_error(id, "agent_reopen_failed", err.to_string());
             }
+        }
+        let session = params
+            .key
+            .or_else(|| crate::closed_agents::session_of_argv(&params.argv).map(str::to_owned));
+        if session.is_some_and(|session| self.state.closed_agents.remove(&session).is_some()) {
+            self.state.mark_session_dirty();
         }
         response
     }
@@ -492,7 +536,7 @@ impl App {
             .or_else(|| {
                 terminal
                     .claude_session_id()
-                    .and_then(|id| transcript_title_of(&id))
+                    .and_then(|id| super::super::closed_agents::transcript_title_of(&id))
             })
             .unwrap_or_default();
         Some(ClosedAgentInfo {
@@ -504,12 +548,6 @@ impl App {
             closed_at: crate::pane_todo::unix_now(),
         })
     }
-}
-
-fn transcript_title_of(session_id: &str) -> Option<String> {
-    let home = std::env::var_os("HOME")?;
-    let path = crate::agent_insight::find_transcript(std::path::Path::new(&home), session_id)?;
-    crate::agent_insight::transcript_title(&path)
 }
 
 /// What is typed in Claude's prompt box (the line starting with ❯ in the last

@@ -15,6 +15,7 @@ mod api;
 #[cfg(test)]
 pub(crate) use api::test_support::exiting_test_command;
 mod api_helpers;
+mod closed_agents;
 pub(crate) use api_helpers::limit_snapshot_lines;
 mod creation;
 mod custom_commands;
@@ -147,6 +148,8 @@ pub struct App {
     pub(crate) todo_reminder_due: Option<u64>,
     /// When to reread Claude transcripts, and the logins found (fork).
     pub(crate) agent_insight: agent_insight::AgentInsightTimers,
+    /// Claude agents running in panes by terminal, as last seen.
+    live_claude: HashMap<crate::terminal::TerminalId, closed_agents::LiveClaudeAgent>,
     pub(crate) pending_agent_resume_deadline: Option<Instant>,
     pub(crate) pending_host_appearance_deadline: Option<Instant>,
     pane_host_appearance: Option<crate::terminal_theme::HostAppearance>,
@@ -440,6 +443,12 @@ impl App {
             .as_ref()
             .map(|snap| crate::agent_labels::AgentLabelStore::from_saved(snap.agent_labels.clone()))
             .unwrap_or_default();
+        let closed_agents = snapshot
+            .as_ref()
+            .map(|snap| {
+                crate::closed_agents::ClosedAgentStore::from_saved(snap.closed_agents.clone())
+            })
+            .unwrap_or_default();
         let pins_from_todo = snapshot.as_ref().is_none_or(|snap| snap.pins_from_todo);
         let (workspaces, active, selected) = if let Some(snap) = snapshot {
             let history = config
@@ -550,6 +559,7 @@ impl App {
             headless_size: config.headless_size(),
             agent_panel_sort,
             agent_labels,
+            closed_agents,
             agent_view_override: None,
             sidebar_agents: config.ui.sidebar.agents.clone(),
             sidebar_spaces: config.ui.sidebar.spaces.clone(),
@@ -671,6 +681,7 @@ impl App {
             loaded_host_cursor: config.ui.host_cursor,
             agent_metadata_deadline: None,
             todo_reminder_due: None,
+            live_claude: HashMap::new(),
             agent_insight: agent_insight::AgentInsightTimers::new(
                 agent_insight::waiting_dir_from_config(config),
             ),
@@ -718,6 +729,7 @@ impl App {
         }
         app.refresh_restored_workspace_git_metadata();
         app.sync_todo_reminder_due();
+        app.sync_closed_agents();
         app.schedule_agent_insight_refresh();
         Ok(app)
     }
@@ -765,6 +777,8 @@ impl App {
         app.state.terminals = terminals;
         app.state.agent_labels =
             crate::agent_labels::AgentLabelStore::from_saved(snapshot.agent_labels.clone());
+        app.state.closed_agents =
+            crate::closed_agents::ClosedAgentStore::from_saved(snapshot.closed_agents.clone());
         app.terminal_runtimes = runtimes.into();
         app.state.active = snapshot
             .active
@@ -788,6 +802,7 @@ impl App {
         }
         app.refresh_restored_workspace_git_metadata();
         app.sync_todo_reminder_due();
+        app.sync_closed_agents();
         app.schedule_agent_insight_refresh();
         Ok(app)
     }

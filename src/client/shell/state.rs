@@ -928,6 +928,30 @@ pub(super) enum PendingEndpointKind {
     ReopenAgent {
         key: String,
     },
+    /// Reads or changes the server's closed agents; the result is the list.
+    ClosedAgents,
+    /// Hands the layout file's closed agents to the server; on success they
+    /// leave the file.
+    MigrateClosedAgents {
+        keys: Vec<String>,
+    },
+}
+
+/// The endpoint, server boot and list revision a closed-agents read was asked at.
+pub(super) type ClosedListStamp = (String, String, String);
+
+/// The server's closed agents as this client last read them.
+#[derive(Debug, Default)]
+pub(super) struct ClosedAgentsState {
+    /// Newest first.
+    pub(super) agents: Vec<crate::api::schema::ClosedAgentInfo>,
+    pub(super) requested: Option<ClosedListStamp>,
+    /// The layout file's closed agents are on their way to the server.
+    pub(super) migrating: bool,
+    /// The server refused them; not asked again until the client restarts.
+    pub(super) migration_refused: bool,
+    /// Folders of Claude agents that left the snapshot, by session id.
+    pub(super) departed_folders: HashMap<String, String>,
 }
 
 pub(super) struct PendingEndpointRequest {
@@ -1193,6 +1217,7 @@ pub(crate) struct ClientShellState {
     /// The layout as of the last save, which undo goes back to when the
     /// next save changes it.
     pub(super) layout_undo_mark: Option<super::folders::SidebarFolders>,
+    pub(super) closed_agents: ClosedAgentsState,
     pub(super) url_click_consumes_until_up: bool,
     /// The host terminal reports key releases (Kitty event types), so text
     /// presses can be tracked until their release arrives.
@@ -1387,6 +1412,7 @@ impl ClientShellState {
             agent_hover: None,
             layout_undo: Vec::new(),
             layout_undo_mark: None,
+            closed_agents: ClosedAgentsState::default(),
             url_click_consumes_until_up: false,
             host_reports_key_releases: false,
             host_erase_byte: None,
@@ -1575,6 +1601,9 @@ impl ClientShellState {
         self.last_composed_at = None;
         self.selection_repaint_deadline = None;
         self.pending_requests.clear();
+        self.closed_agents.agents.clear();
+        self.closed_agents.requested = None;
+        self.closed_agents.migrating = false;
         self.pane_scroll_in_flight.clear();
         self.pane_scroll_queued.clear();
         self.pane_scroll_targets.clear();

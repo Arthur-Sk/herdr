@@ -1,14 +1,20 @@
 //! What the sidebar's menus do with Claude agents (see `crate::agent_insight`
 //! on the server): dismiss a question, relaunch under another login, continue
-//! after a limit resets, compact, finish an agent and keep it in the closed
-//! list, open a closed one again, and step back a layout change.
+//! after a limit resets, compact, finish an agent, read the server's closed
+//! agents and open one again, and step back a layout change.
 
 use super::agent_insight_view::{self as view, AgentInsightView};
-use super::folders::{AgentGroup, GroupHead};
+use super::folders::{AgentGroup, ClosedAgentEntry, GroupHead};
 use super::*;
 use crate::api::schema::{
-    AgentReopenParams, AgentSweepParams, Method, PaneAgentActParams, PaneAgentAction,
+    AgentClosedAddParams, AgentClosedForgetParams, AgentReopenParams, AgentSweepParams,
+    ClosedAgentInfo, EmptyParams, Method, PaneAgentActParams, PaneAgentAction,
 };
+use crate::closed_agents::session_of_argv;
+
+/// How many folders of departed agents are remembered until a read of the
+/// closed list picks them up.
+const DEPARTED_FOLDERS_KEPT: usize = 256;
 
 /// How many layouts undo keeps.
 const LAYOUT_UNDO_KEPT: usize = 30;
@@ -281,32 +287,241 @@ impl ClientShellState {
         login: Option<&str>,
         outcome: &mut ClientShellInput,
     ) {
-        let Some(closed) = self.folders.closed.get(key).cloned() else {
-            return;
-        };
-        let mut argv = closed.argv;
-        if let (Some(login), Some(program)) = (login, argv.first_mut()) {
-            *program = login.to_owned();
-        }
-        let workspace_id = self.snapshot.as_deref().and_then(|snapshot| {
-            snapshot
-                .workspaces
-                .iter()
-                .any(|workspace| workspace.workspace_id == closed.workspace_id)
-                .then(|| closed.workspace_id.clone())
-        });
-        self.push_endpoint_method_with_kind(
-            Method::AgentReopen(AgentReopenParams {
-                workspace_id,
+        let params = if let Some(agent) = self.server_closed_agent(key).cloned() {
+            AgentReopenParams {
+                key: Some(key.to_owned()),
+                login: login.map(str::to_owned),
+                workspace_id: self.live_workspace(&agent.workspace_id),
+                cwd: agent.cwd,
+                argv: agent.argv,
+                label: Some(agent.title).filter(|title| !title.trim().is_empty()),
+            }
+        } else if let Some(closed) = self.folders.closed.get(key).cloned() {
+            let mut argv = closed.argv;
+            if let (Some(login), Some(program)) = (login, argv.first_mut()) {
+                *program = login.to_owned();
+            }
+            AgentReopenParams {
+                workspace_id: self.live_workspace(&closed.workspace_id),
                 cwd: closed.cwd,
                 argv,
                 label: Some(closed.title).filter(|title| !title.trim().is_empty()),
-            }),
+                ..AgentReopenParams::default()
+            }
+        } else {
+            return;
+        };
+        self.push_endpoint_method_with_kind(
+            Method::AgentReopen(params),
             PendingEndpointKind::ReopenAgent {
                 key: key.to_owned(),
             },
             outcome,
         );
+    }
+
+    fn live_workspace(&self, workspace_id: &str) -> Option<String> {
+        self.snapshot.as_deref().and_then(|snapshot| {
+            snapshot
+                .workspaces
+                .iter()
+                .any(|workspace| workspace.workspace_id == workspace_id)
+                .then(|| workspace_id.to_owned())
+        })
+    }
+
+    /// The server keeps the closed agents; else only this client's layout
+    /// file does.
+    pub(super) fn server_keeps_closed_agents(&self) -> bool {
+        self.endpoint_offers("agent.closed.list")
+    }
+
+    fn server_closed_agent(&self, key: &str) -> Option<&ClosedAgentInfo> {
+        self.closed_agents
+            .agents
+            .iter()
+            .find(|agent| session_of_argv(&agent.argv) == Some(key))
+    }
+
+    /// The closed group's rows: the server's list and what the layout file
+    /// still keeps apart from it.
+    pub(super) fn closed_agent_entries(&self) -> Vec<ClosedAgentEntry> {
+        if !self.sidebar_has_folders() {
+            return Vec::new();
+        }
+        let mut entries = Vec::new();
+        if self.server_keeps_closed_agents() {
+            entries.extend(self.closed_agents.agents.iter().filter_map(|agent| {
+                let key = session_of_argv(&agent.argv)?;
+                Some(ClosedAgentEntry {
+                    key: key.to_owned(),
+                    title: agent.title.clone(),
+                    folder: self.folders.closed_folders.get(key).cloned(),
+                    closed_at: agent.closed_at,
+                })
+            }));
+        }
+        for (key, closed) in &self.folders.closed {
+            if entries.iter().any(|entry| entry.key == *key) {
+                continue;
+            }
+            entries.push(ClosedAgentEntry {
+                key: key.clone(),
+                title: closed.title.clone(),
+                folder: closed.folder.clone(),
+                closed_at: closed.closed_at,
+            });
+        }
+        entries
+    }
+
+    pub(super) fn has_closed_agents(&self) -> bool {
+        !self.folders.closed.is_empty()
+            || (self.server_keeps_closed_agents() && !self.closed_agents.agents.is_empty())
+    }
+
+    /// Reads the server's closed agents when they changed, and hands it the
+    /// ones the layout file kept, once.
+    pub(crate) fn tick_closed_agents(&mut self, outcome: &mut ClientShellInput) {
+        if !self.server_keeps_closed_agents() || !self.endpoint_is_online(&self.active_endpoint_id)
+        {
+            return;
+        }
+        let Some(snapshot) = self.snapshot.as_deref() else {
+            return;
+        };
+        let revision = snapshot
+            .workspaces
+            .iter()
+            .flat_map(|workspace| &workspace.tokens)
+            .find(|(key, _)| key == crate::closed_agents::REVISION_TOKEN)
+            .map(|(_, value)| value.clone())
+            .unwrap_or_default();
+        let stamp = (
+            self.active_endpoint_id.storage_key(),
+            snapshot.boot_id.clone(),
+            revision,
+        );
+        if self.closed_agents.requested.as_ref() != Some(&stamp) {
+            self.closed_agents.requested = Some(stamp);
+            self.push_endpoint_method_with_kind(
+                Method::AgentClosedList(EmptyParams::default()),
+                PendingEndpointKind::ClosedAgents,
+                outcome,
+            );
+        }
+        if self.folders.closed.is_empty()
+            || self.closed_agents.migrating
+            || self.closed_agents.migration_refused
+            || !self.endpoint_offers("agent.closed.add")
+        {
+            return;
+        }
+        let mut keys = Vec::new();
+        let mut agents = Vec::new();
+        for (key, closed) in &self.folders.closed {
+            if let Some(folder) = &closed.folder {
+                self.folders
+                    .closed_folders
+                    .entry(key.clone())
+                    .or_insert_with(|| folder.clone());
+            }
+            keys.push(key.clone());
+            agents.push(ClosedAgentInfo {
+                pane_id: String::new(),
+                workspace_id: closed.workspace_id.clone(),
+                title: closed.title.clone(),
+                cwd: closed.cwd.clone(),
+                argv: closed.argv.clone(),
+                closed_at: closed.closed_at,
+            });
+        }
+        self.closed_agents.migrating = self.push_endpoint_method_with_kind(
+            Method::AgentClosedAdd(AgentClosedAddParams { agents }),
+            PendingEndpointKind::MigrateClosedAgents { keys },
+            outcome,
+        );
+    }
+
+    /// Takes the server's list and notes the folder of each agent new in it.
+    pub(super) fn receive_closed_agents(
+        &mut self,
+        agents: Vec<ClosedAgentInfo>,
+        outcome: &mut ClientShellInput,
+    ) {
+        let mut changed = false;
+        for agent in &agents {
+            let Some(key) = session_of_argv(&agent.argv) else {
+                continue;
+            };
+            if self.folders.closed_folders.contains_key(key) {
+                continue;
+            }
+            let folder = self.closed_agents.departed_folders.remove(key).or_else(|| {
+                self.live_workspace(&agent.workspace_id)?;
+                self.folders
+                    .agent_folder(&agent.pane_id, &agent.workspace_id)
+                    .map(str::to_owned)
+            });
+            if let Some(folder) = folder {
+                self.folders.closed_folders.insert(key.to_owned(), folder);
+                changed = true;
+            }
+        }
+        let listed = agents
+            .iter()
+            .filter_map(|agent| session_of_argv(&agent.argv))
+            .collect::<HashSet<_>>();
+        let legacy = &self.folders.closed;
+        let before = self.folders.closed_folders.len();
+        self.folders
+            .closed_folders
+            .retain(|key, _| listed.contains(key.as_str()) || legacy.contains_key(key));
+        changed |= self.folders.closed_folders.len() != before;
+        self.closed_agents.agents = agents;
+        if changed {
+            self.persist_chrome_preferences(outcome);
+        }
+        outcome.repaint = true;
+    }
+
+    /// Remembers the folders of Claude agents that leave with this snapshot,
+    /// for the closed list to file them where they sat.
+    pub(super) fn note_departed_agent_folders(&mut self, next: &ClientShellSnapshot) {
+        let Some(previous) = self.snapshot.as_deref() else {
+            return;
+        };
+        let staying = next
+            .agents
+            .iter()
+            .filter_map(|agent| Some((agent.pane_id.as_str(), resume_token(agent)?)))
+            .collect::<HashSet<_>>();
+        for agent in &previous.agents {
+            let Some(resume) = resume_token(agent) else {
+                continue;
+            };
+            if staying.contains(&(agent.pane_id.as_str(), resume)) {
+                continue;
+            }
+            let Ok(argv) = serde_json::from_str::<Vec<String>>(resume) else {
+                continue;
+            };
+            let Some(key) = session_of_argv(&argv) else {
+                continue;
+            };
+            let Some(folder) = self
+                .folders
+                .agent_folder(&agent.pane_id, &agent.workspace_id)
+            else {
+                continue;
+            };
+            if self.closed_agents.departed_folders.len() >= DEPARTED_FOLDERS_KEPT {
+                self.closed_agents.departed_folders.clear();
+            }
+            self.closed_agents
+                .departed_folders
+                .insert(key.to_owned(), folder.to_owned());
+        }
     }
 
     pub(super) fn activate_closed_agent_action(
@@ -344,20 +559,18 @@ impl ClientShellState {
                     outcome,
                 );
             }
-            ClientContextMenuAction::ForgetAllClosed => {
-                self.folders.closed.clear();
-                self.persist_chrome_preferences(outcome);
-            }
+            ClientContextMenuAction::ForgetAllClosed => self.forget_all_closed_agents(outcome),
             ClientContextMenuAction::UndoLayout => self.undo_layout(outcome),
             _ => return false,
         }
         true
     }
 
-    /// Keeps agents the server closed in the closed list, filed where they sat.
+    /// Files the agents the server closed where they sat; a server that keeps
+    /// no list leaves them to the layout file.
     pub(super) fn remember_closed_agents(
         &mut self,
-        agents: Vec<crate::api::schema::ClosedAgentInfo>,
+        agents: Vec<ClosedAgentInfo>,
         folders: &[(String, Option<String>)],
         outcome: &mut ClientShellInput,
     ) {
@@ -366,6 +579,7 @@ impl ClientShellState {
             outcome.repaint = true;
             return;
         }
+        let server_keeps = self.server_keeps_closed_agents();
         for agent in agents {
             let folder = folders
                 .iter()
@@ -376,15 +590,51 @@ impl ClientShellState {
                         .space_folder(&agent.workspace_id)
                         .map(str::to_owned)
                 });
-            self.folders.remember_closed(agent, folder);
+            if !server_keeps {
+                self.folders.remember_closed(agent, folder);
+            } else if let (Some(key), Some(folder)) = (session_of_argv(&agent.argv), folder) {
+                self.folders.closed_folders.insert(key.to_owned(), folder);
+            }
         }
         self.persist_chrome_preferences(outcome);
     }
 
     pub(super) fn forget_closed_agent(&mut self, key: &str, outcome: &mut ClientShellInput) {
-        if self.folders.closed.remove(key).is_some() {
+        if self.server_closed_agent(key).is_some() {
+            self.closed_agents
+                .agents
+                .retain(|agent| session_of_argv(&agent.argv) != Some(key));
+            self.push_endpoint_method_with_kind(
+                Method::AgentClosedForget(AgentClosedForgetParams {
+                    key: Some(key.to_owned()),
+                    all: false,
+                }),
+                PendingEndpointKind::ClosedAgents,
+                outcome,
+            );
+        }
+        let removed = self.folders.closed.remove(key).is_some();
+        if self.folders.closed_folders.remove(key).is_some() || removed {
             self.persist_chrome_preferences(outcome);
         }
+        outcome.repaint = true;
+    }
+
+    fn forget_all_closed_agents(&mut self, outcome: &mut ClientShellInput) {
+        if self.server_keeps_closed_agents() {
+            self.closed_agents.agents.clear();
+            self.push_endpoint_method_with_kind(
+                Method::AgentClosedForget(AgentClosedForgetParams {
+                    key: None,
+                    all: true,
+                }),
+                PendingEndpointKind::ClosedAgents,
+                outcome,
+            );
+        }
+        self.folders.closed.clear();
+        self.folders.closed_folders.clear();
+        self.persist_chrome_preferences(outcome);
     }
 
     /// Before a save: the layout as it was, when its structure changed since
@@ -503,4 +753,12 @@ pub(super) fn compactable_in_folder(
         })
         .map(|agent| agent.pane_id.clone())
         .collect()
+}
+
+fn resume_token(agent: &crate::protocol::ClientShellAgent) -> Option<&str> {
+    agent
+        .tokens
+        .iter()
+        .find(|(key, _)| key == crate::agent_insight::RESUME_TOKEN)
+        .map(|(_, value)| value.as_str())
 }

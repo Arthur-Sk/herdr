@@ -826,6 +826,8 @@ pub struct AppState {
     pub agent_panel_sort: AgentPanelSort,
     /// Display labels of agent sessions, set through the API and saved with the session.
     pub agent_labels: crate::agent_labels::AgentLabelStore,
+    /// Claude agents whose panes went away, saved with the session.
+    pub closed_agents: crate::closed_agents::ClosedAgentStore,
     /// Transient session-wide projection override for the built-in Agents view.
     pub agent_view_override: Option<crate::api::schema::AgentViewSetParams>,
     pub sidebar_agents: crate::config::AgentsSidebarConfig,
@@ -1070,6 +1072,7 @@ impl AppState {
             ),
             agent_panel_sort: AgentPanelSort::Spaces,
             agent_labels: Default::default(),
+            closed_agents: Default::default(),
             agent_view_override: None,
             sidebar_agents: crate::config::AgentsSidebarConfig::default(),
             sidebar_spaces: crate::config::SpacesSidebarConfig::default(),

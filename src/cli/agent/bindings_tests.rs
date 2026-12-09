@@ -22,6 +22,8 @@ fn params(args: &[&str]) -> serde_json::Value {
         Operation::Start(params) => Method::AgentStart(params),
         Operation::Label(params) => Method::AgentLabelsSet(params),
         Operation::Pin(params) => Method::AgentPinSet(params),
+        Operation::ClosedForget(params) => Method::AgentClosedForget(params),
+        Operation::ClosedReopen(params) => Method::AgentReopen(params),
         _ => panic!("expected API params"),
     };
     serde_json::to_value(Request {
@@ -267,4 +269,28 @@ fn agent_projection_pins_moves_and_unpins() {
     assert!(parse(&["pin", "w1:p2", "--up", "--down"]).is_err());
     assert!(parse(&["unpin", "w1:p2", "--up"]).is_err());
     assert!(parse(&["pin"]).is_err());
+}
+
+#[test]
+fn agent_projection_lists_forgets_and_reopens_closed_agents() {
+    assert!(matches!(parse(&["closed"]).unwrap(), Operation::Closed));
+    assert!(matches!(
+        parse(&["closed", "list"]).unwrap(),
+        Operation::Closed
+    ));
+    assert_eq!(
+        params(&["closed", "forget", "5b1c"]),
+        serde_json::json!({"key":"5b1c"})
+    );
+    assert_eq!(
+        params(&["closed", "forget", "--all"]),
+        serde_json::json!({"all":true})
+    );
+    assert_eq!(
+        params(&["closed", "reopen", "5b1c", "--login", "claude-cc"]),
+        serde_json::json!({"key":"5b1c", "login":"claude-cc"})
+    );
+    assert!(parse(&["closed", "forget"]).is_err());
+    assert!(parse(&["closed", "forget", "5b1c", "--all"]).is_err());
+    assert!(parse(&["closed", "reopen"]).is_err());
 }

@@ -1228,6 +1228,37 @@
     },
     "request": {
       "$defs": {
+        "AgentClosedAddParams": {
+          "description": "Adds closed agents kept elsewhere to the server's list (fork).",
+          "properties": {
+            "agents": {
+              "items": {
+                "$ref": "#/schemas/request/$defs/ClosedAgentInfo"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "agents"
+          ],
+          "type": "object"
+        },
+        "AgentClosedForgetParams": {
+          "description": "Forgets one closed agent, or all of them (fork).",
+          "properties": {
+            "all": {
+              "type": "boolean"
+            },
+            "key": {
+              "description": "The Claude session id of the agent to forget.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
         "AgentLabelsSetParams": {
           "description": "Sets the display labels of an agent session, replacing those it had, or\nclears them (fork).",
           "properties": {
@@ -1398,7 +1429,7 @@
           "type": "object"
         },
         "AgentReopenParams": {
-          "description": "Opens a closed agent again: a new tab that resumes its session (fork).",
+          "description": "Opens a closed agent again: a new tab that resumes its session (fork).\nWith `key`, the server's closed agent of that Claude session; the other\nfields are used only when the server does not know it.",
           "properties": {
             "argv": {
               "items": {
@@ -1409,7 +1440,21 @@
             "cwd": {
               "type": "string"
             },
+            "key": {
+              "description": "The Claude session id of an agent in `agent.closed.list`.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "label": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "login": {
+              "description": "The login (`claude` or `claude-<id>`) to reopen under instead of its own.",
               "type": [
                 "string",
                 "null"
@@ -1423,10 +1468,6 @@
               ]
             }
           },
-          "required": [
-            "cwd",
-            "argv"
-          ],
           "type": "object"
         },
         "AgentSendKeysParams": {
@@ -1834,6 +1875,44 @@
           },
           "required": [
             "title"
+          ],
+          "type": "object"
+        },
+        "ClosedAgentInfo": {
+          "description": "An agent whose pane closed, with what resumes it (fork).",
+          "properties": {
+            "argv": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "closed_at": {
+              "description": "Unix seconds.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "cwd": {
+              "type": "string"
+            },
+            "pane_id": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "workspace_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "pane_id",
+            "workspace_id",
+            "title",
+            "cwd",
+            "argv",
+            "closed_at"
           ],
           "type": "object"
         },
@@ -6201,6 +6280,54 @@
         {
           "properties": {
             "method": {
+              "const": "agent.closed.list",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/EmptyParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "agent.closed.forget",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/AgentClosedForgetParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
+              "const": "agent.closed.add",
+              "type": "string"
+            },
+            "params": {
+              "$ref": "#/schemas/request/$defs/AgentClosedAddParams"
+            }
+          },
+          "required": [
+            "method",
+            "params"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "method": {
               "const": "pane.send_text",
               "type": "string"
             },
@@ -10017,7 +10144,7 @@
               "type": "object"
             },
             {
-              "description": "Agents whose panes closed (fork: `agent.sweep`, `pane.agent.act` finish).",
+              "description": "Agents whose panes closed (fork: `agent.sweep`, `pane.agent.act` finish,\n`agent.closed.*`, newest first).",
               "properties": {
                 "agents": {
                   "items": {

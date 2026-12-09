@@ -143,7 +143,17 @@ pub(super) fn snapshot_with_completions(
         .zip(&app.state.workspaces)
         .enumerate()
         .map(|(workspace_index, (workspace, state))| {
-            let mut tokens = workspace.tokens.into_iter().collect::<Vec<_>>();
+            let mut tokens = workspace
+                .tokens
+                .into_iter()
+                .filter(|(key, _)| key != crate::closed_agents::REVISION_TOKEN)
+                .collect::<Vec<_>>();
+            if workspace_index == 0 {
+                tokens.push((
+                    crate::closed_agents::REVISION_TOKEN.to_owned(),
+                    app.state.closed_agents.revision().to_string(),
+                ));
+            }
             tokens.sort_by(|left, right| left.0.cmp(&right.0));
             let workspace_id = workspace.workspace_id;
             let active_tab_id = location

@@ -6,9 +6,9 @@ use crate::api::schema::agents::{
     AgentUnpinProjection, AgentWaitProjection,
 };
 use crate::api::schema::{
-    AgentLabelsSetParams, AgentPinSetParams, AgentPromptParams, AgentReadParams, AgentRenameParams,
-    AgentSendKeysParams, AgentStartParams, AgentStatus, AgentTarget, AgentWaitParams, ReadFormat,
-    ReadSource, READ_FORMATS, READ_SOURCES,
+    AgentClosedForgetParams, AgentLabelsSetParams, AgentPinSetParams, AgentPromptParams,
+    AgentReadParams, AgentRenameParams, AgentReopenParams, AgentSendKeysParams, AgentStartParams,
+    AgentStatus, AgentTarget, AgentWaitParams, ReadFormat, ReadSource, READ_FORMATS, READ_SOURCES,
 };
 pub(crate) use crate::cli::projection::optional_text;
 use crate::cli::projection::{
@@ -285,6 +285,9 @@ pub(crate) enum Operation {
     Label(AgentLabelsSetParams),
     Labels,
     Pin(AgentPinSetParams),
+    Closed,
+    ClosedForget(AgentClosedForgetParams),
+    ClosedReopen(AgentReopenParams),
     Wait(AgentWaitParams),
     Prompt(AgentPromptParams),
     Start(AgentStartParams),
@@ -319,6 +322,7 @@ pub(crate) fn command() -> Command {
             .override_usage("herdr agent pin <TARGET> [--up | --down]")
             .after_help("Pinned agents stand in the order they were pinned, under the head, and leave their groups. The pin stays on the agent's pane, as a TODO mark does, and survives a server restart."))
         .subcommand(leaf("unpin", AgentUnpinProjection::arguments(), "Unpin an agent"))
+        .subcommand(closed_command())
         .subcommand(leaf("wait", AgentWaitProjection::arguments(), "Wait until an agent reaches one of the requested states")
             .override_usage("herdr agent wait <TARGET> [OPTIONS]")
             .after_help("Without --until, matches idle, done, or blocked. Use --until unknown explicitly when needed. Without --timeout, waits indefinitely."))
@@ -333,6 +337,42 @@ pub(crate) fn command() -> Command {
             .override_usage("herdr agent attach <TARGET> [OPTIONS]"))
         .subcommand(leaf("explain", ExplainProjection::arguments(), "Explain agent detection state")
             .group(ArgGroup::new("explain_source").args(["target", "file"]).required(true)))
+}
+
+/// `herdr agent closed [list | forget <KEY>|--all | reopen <KEY> [--login LOGIN]]`.
+fn closed_command() -> Command {
+    leaf("closed", Vec::new(), "List, forget or reopen Claude agents whose panes closed")
+        .override_usage("herdr agent closed [list]\n       herdr agent closed forget <KEY>|--all\n       herdr agent closed reopen <KEY> [--login LOGIN]")
+        .subcommand(Command::new("list").about("List closed Claude agents, newest first"))
+        .subcommand(
+            Command::new("forget")
+                .about("Forget a closed agent, or all of them")
+                .arg(clap::Arg::new("key").value_name("KEY").help("The agent's Claude session id"))
+                .arg(clap::Arg::new("all").long("all").action(clap::ArgAction::SetTrue).help("Forget every closed agent"))
+                .group(ArgGroup::new("forget_target").args(["key", "all"]).required(true)),
+        )
+        .subcommand(
+            Command::new("reopen")
+                .about("Open a closed agent again in a new tab")
+                .arg(clap::Arg::new("key").value_name("KEY").required(true).help("The agent's Claude session id"))
+                .arg(clap::Arg::new("login").long("login").value_name("LOGIN").help("Reopen under this Claude login (claude or claude-<id>)")),
+        )
+        .after_help("The server keeps up to 100 Claude agents whose panes closed or whose process exited while the pane stayed, with the command that resumes each; an agent leaves the list when its session runs in a pane again. KEY is the Claude session id from the list.")
+}
+
+fn closed_operation(matches: &ArgMatches) -> Operation {
+    match matches.subcommand() {
+        Some(("forget", matches)) => Operation::ClosedForget(AgentClosedForgetParams {
+            key: matches.get_one::<String>("key").cloned(),
+            all: matches.get_flag("all"),
+        }),
+        Some(("reopen", matches)) => Operation::ClosedReopen(AgentReopenParams {
+            key: matches.get_one::<String>("key").cloned(),
+            login: matches.get_one::<String>("login").cloned(),
+            ..AgentReopenParams::default()
+        }),
+        _ => Operation::Closed,
+    }
 }
 
 pub(crate) fn from_matches(matches: &ArgMatches) -> Result<Operation, ParseError> {
@@ -354,6 +394,7 @@ pub(crate) fn from_matches(matches: &ArgMatches) -> Result<Operation, ParseError
         "labels" => Operation::Labels,
         "pin" => Operation::Pin(AgentPinProjection::from_matches(matches)?),
         "unpin" => Operation::Pin(AgentUnpinProjection::from_matches(matches)?),
+        "closed" => closed_operation(matches),
         "wait" => Operation::Wait(AgentWaitProjection::from_matches(matches)?),
         "prompt" => {
             let mut params = AgentPromptProjection::from_matches(matches)?;

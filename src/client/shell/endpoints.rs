@@ -712,6 +712,7 @@ impl ClientShellState {
         };
         if endpoint_id == &self.active_endpoint_id {
             if self.sidebar_has_folders() {
+                self.note_departed_agent_folders(&snapshot);
                 self.folder_seen_workspaces =
                     self.folders.prune(&snapshot, &self.folder_seen_workspaces);
             }

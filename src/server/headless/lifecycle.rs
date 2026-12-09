@@ -77,6 +77,7 @@ impl HeadlessServer {
             self.app.state.selected,
         );
         snapshot.agent_labels = self.app.state.agent_labels.saved().clone();
+        snapshot.closed_agents = self.app.state.closed_agents.saved().clone();
 
         let mut handoff_entries = Vec::new();
         for (terminal_id, runtime) in self.app.terminal_runtimes.iter() {

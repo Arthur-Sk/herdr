@@ -55,10 +55,13 @@ pub(super) struct SidebarFolders {
     /// folders; agents missing here follow in their spaces' order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(super) agent_order: Vec<String>,
-    /// Agents whose tabs were closed from here, by Claude session id: what
-    /// opens them again.
+    /// Closed agents an older build kept here, by Claude session id; they
+    /// move to the server once it keeps the list (`agent.closed.add`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(super) closed: BTreeMap<String, ClosedAgent>,
+    /// The folder each closed agent's row sat in, by Claude session id.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(super) closed_folders: BTreeMap<String, String>,
     /// Keys a newer build wrote, kept as they are when this build saves.
     #[serde(flatten)]
     pub(super) unknown: serde_json::Map<String, serde_json::Value>,
@@ -92,12 +95,17 @@ impl SidebarFolders {
             ),
             agent_order: merge_order(&base.agent_order, ours.agent_order, theirs.agent_order),
             closed: merge_map(&base.closed, ours.closed, theirs.closed),
+            closed_folders: merge_map(
+                &base.closed_folders,
+                ours.closed_folders,
+                theirs.closed_folders,
+            ),
             unknown: theirs.unknown,
         }
     }
 
-    /// The same folders, filing, order, mutes and closed agents: what undo
-    /// steps back through. Collapsing and the filter are left out.
+    /// The same folders, filing, order and mutes: what undo steps back
+    /// through. Collapsing, the filter and closed agents are left out.
     pub(super) fn same_structure(&self, other: &Self) -> bool {
         self.folders == other.folders
             && self.spaces == other.spaces
@@ -105,7 +113,6 @@ impl SidebarFolders {
             && self.order == other.order
             && self.agent_order == other.agent_order
             && self.muted == other.muted
-            && self.closed == other.closed
     }
 
     /// `from`'s structure with this one's collapsing and filter.
@@ -116,7 +123,6 @@ impl SidebarFolders {
         self.order = from.order;
         self.agent_order = from.agent_order;
         self.muted = from.muted;
-        self.closed = from.closed;
     }
 
     /// Keeps a closed agent to open again, filed where it was.
@@ -125,7 +131,8 @@ impl SidebarFolders {
         info: crate::api::schema::ClosedAgentInfo,
         folder: Option<String>,
     ) {
-        let key = closed_agent_key(&info.argv).unwrap_or_else(|| info.pane_id.clone());
+        let key = crate::closed_agents::session_of_argv(&info.argv)
+            .map_or_else(|| info.pane_id.clone(), str::to_owned);
         self.closed.insert(
             key,
             ClosedAgent {
@@ -168,11 +175,15 @@ pub(super) struct ClosedAgent {
     pub(super) folder: Option<String>,
 }
 
-/// The Claude session a resume command names: what follows `--resume` or `-r`.
-pub(super) fn closed_agent_key(argv: &[String]) -> Option<String> {
-    argv.windows(2)
-        .find(|pair| pair[0] == "--resume" || pair[0] == "-r")
-        .map(|pair| pair[1].clone())
+/// A row of the closed group: an agent whose tab closed, by its Claude
+/// session id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct ClosedAgentEntry {
+    pub(super) key: String,
+    pub(super) title: String,
+    pub(super) folder: Option<String>,
+    /// Unix seconds.
+    pub(super) closed_at: u64,
 }
 
 /// `theirs` with what `ours` added since `base` and without what it removed.
@@ -282,6 +293,7 @@ impl SidebarFolders {
             && self.collapsed_groups.is_empty()
             && self.agent_order.is_empty()
             && self.closed.is_empty()
+            && self.closed_folders.is_empty()
             && self.unknown.is_empty()
     }
 
@@ -689,10 +701,8 @@ pub(super) enum AgentListRow {
         pane_id: String,
         depth: u16,
     },
-    /// An agent whose tab was closed, by its key in `SidebarFolders::closed`.
-    Closed {
-        key: String,
-    },
+    /// An agent whose tab was closed.
+    Closed(ClosedAgentEntry),
     /// The head of a group in the priority view, or of a state inside TODO.
     Group {
         head: GroupHead,
@@ -1179,7 +1189,7 @@ pub(super) fn agent_order_in_folders(
             AgentListRow::Folder(_)
             | AgentListRow::Direction(_)
             | AgentListRow::Group { .. }
-            | AgentListRow::Closed { .. } => None,
+            | AgentListRow::Closed(_) => None,
         })
         .collect()
 }
@@ -1233,6 +1243,7 @@ pub(super) fn agent_panel_rows(
     folders: &SidebarFolders,
     view: AgentPanelSortConfig,
     filter: &SidebarFilter,
+    closed: &[ClosedAgentEntry],
 ) -> Vec<AgentListRow> {
     let mut rows = match view {
         AgentPanelSortConfig::Priority => priority_rows(snapshot, folders, filter),
@@ -1243,18 +1254,21 @@ pub(super) fn agent_panel_rows(
             agent_list_rows(snapshot, &listed_in_spaces_order(snapshot), folders, filter)
         }
     };
-    rows.extend(closed_rows(folders, filter));
+    rows.extend(closed_rows(closed, folders, filter));
     rows
 }
 
 /// The closed agents under a head of their own at the end of the list, newest
 /// first. The group stays folded until opened: "closed" in `collapsed_groups`
 /// marks it open.
-fn closed_rows(folders: &SidebarFolders, filter: &SidebarFilter) -> Vec<AgentListRow> {
-    let mut closed = folders
-        .closed
+fn closed_rows(
+    closed: &[ClosedAgentEntry],
+    folders: &SidebarFolders,
+    filter: &SidebarFilter,
+) -> Vec<AgentListRow> {
+    let mut closed = closed
         .iter()
-        .filter(|(_, agent)| {
+        .filter(|agent| {
             !filter.is_active()
                 || filter.matches(&format!(
                     "{} {} closed",
@@ -1266,7 +1280,7 @@ fn closed_rows(folders: &SidebarFolders, filter: &SidebarFilter) -> Vec<AgentLis
     if closed.is_empty() {
         return Vec::new();
     }
-    closed.sort_by_key(|(key, agent)| (std::cmp::Reverse(agent.closed_at), (*key).clone()));
+    closed.sort_by_key(|agent| (std::cmp::Reverse(agent.closed_at), agent.key.clone()));
     let head = GroupHead::group(AgentGroup::Closed);
     let collapsed = !filter.is_active() && !folders.collapsed_groups.contains(&head.key());
     let mut rows = vec![AgentListRow::Group {
@@ -1279,7 +1293,7 @@ fn closed_rows(folders: &SidebarFolders, filter: &SidebarFilter) -> Vec<AgentLis
         rows.extend(
             closed
                 .into_iter()
-                .map(|(key, _)| AgentListRow::Closed { key: key.clone() }),
+                .map(|agent| AgentListRow::Closed(agent.clone())),
         );
     }
     rows

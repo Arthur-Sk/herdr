@@ -270,8 +270,25 @@ mod tests {
         );
         assert_eq!(
             actual.remove("agent.reopen").as_deref(),
-            Some("af7c56de7ad3e3b33c2ef8fe82f5775ab15bccaa3ac4ba3a70ac40d91f60a31e")
+            Some("4e7990d226aa9d4851a2e7fdc77c09ac35c6513d5d430da6f94e79088f59179d")
         );
+        // Fork-only methods: the closed agents the server keeps.
+        for (method, digest) in [
+            (
+                "agent.closed.list",
+                "bba88da3e6f1f88abf0acad9cd52df665fb20bbc8a60ed86431372bb1bc5ce63",
+            ),
+            (
+                "agent.closed.forget",
+                "be22024d501c1e2fe21b99b80e2ee26f868e5f87363bff2d37ebf369fb9dcf4b",
+            ),
+            (
+                "agent.closed.add",
+                "a1f7cf51984e1cd53f5fedf5aca0f91bfe26f092afa0bb577a0adaa0dbb9bcfa",
+            ),
+        ] {
+            assert_eq!(actual.remove(method).as_deref(), Some(digest), "{method}");
+        }
         // Fork-only method: pinning agents at the bottom of the sidebar.
         assert_eq!(
             actual.remove("agent.pin.set").as_deref(),

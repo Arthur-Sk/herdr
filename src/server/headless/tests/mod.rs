@@ -8775,3 +8775,61 @@ fn no_handle_internal_event_bypass_in_module() {
         bypass_lines.join("\n  ")
     );
 }
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_closed_agent_reopens_by_key_in_a_tab_of_its_own_and_leaves_the_list() {
+    let mut server = test_headless_server();
+    server.app.state.default_shell = "/bin/cat".into();
+    server.app.state.workspaces = vec![crate::workspace::Workspace::test_new("one")];
+    server.app.state.ensure_test_terminals();
+    server.app.state.active = Some(0);
+    server.app.state.mode = crate::app::Mode::Terminal;
+    let workspace_id = server.app.public_workspace_id(0);
+    server.app.state.closed_agents.insert(
+        "s-reopen".into(),
+        api::schema::ClosedAgentInfo {
+            pane_id: String::new(),
+            workspace_id,
+            title: "auth fix".into(),
+            cwd: std::env::temp_dir().display().to_string(),
+            argv: vec![
+                "claude-herdr-test-absent".into(),
+                "--resume".into(),
+                "s-reopen".into(),
+            ],
+            closed_at: 1,
+        },
+    );
+    let mut reopen = |key: &str, login: Option<&str>| {
+        let (respond_to, response_rx) = std::sync::mpsc::channel();
+        server.handle_api_request_with_shutdown_check(api::ApiRequestMessage {
+            request: api::schema::Request {
+                id: "reopen".into(),
+                method: api::schema::Method::AgentReopen(api::schema::AgentReopenParams {
+                    key: Some(key.into()),
+                    login: login.map(str::to_owned),
+                    ..Default::default()
+                }),
+            },
+            respond_to,
+            response_write_complete: None,
+        });
+        response_rx
+            .recv_timeout(Duration::from_millis(500))
+            .unwrap()
+    };
+
+    let unknown = reopen("nope", None);
+    assert!(unknown.contains("closed_agent_not_found"), "{unknown}");
+    let not_claude = reopen("s-reopen", Some("bash"));
+    assert!(not_claude.contains("invalid_login"), "{not_claude}");
+    let opened = reopen("s-reopen", None);
+    assert!(opened.contains("root_pane"), "{opened}");
+
+    assert!(server.app.state.closed_agents.get("s-reopen").is_none());
+    let tabs = &server.app.state.workspaces[0].tabs;
+    assert_eq!(tabs.len(), 2);
+    assert_eq!(tabs[1].custom_name.as_deref(), Some("auth fix"));
+    shutdown_test_runtimes(&mut server);
+}
