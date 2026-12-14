@@ -1,14 +1,16 @@
 //! The logins in the pinned section of the sidebar: a table with a line per
 //! Claude login that has a live agent, its five-hour and weekly usage and
-//! when each resets, under a dim header naming the columns. The server
-//! reports the logins with every Claude agent
-//! (`crate::agent_insight::LOGINS_TOKEN`).
+//! when each resets, under a dim header naming the columns, and a last line
+//! for the Codex CLI. The server reports the logins with every Claude agent
+//! (`crate::agent_insight::LOGINS_TOKEN`), and Codex's limits beside them
+//! (`crate::agent_insight::CODEX_LIMITS_TOKEN`).
 //!
 //! ```text
 //!              5ч  сброс   нед  сброс
 //! claude       9%  23:40   65%  11.12
 //! claude-cc     –          99%  10.12
 //! claude-cc-2   ⏸  19:30   80%  17:00
+//! codex                    19%  21.12
 //! ```
 
 use ratatui::{
@@ -18,6 +20,7 @@ use ratatui::{
 };
 
 use crate::agent_insight::LoginStatus;
+use crate::codex_limits::{CodexLimits, CodexWindow};
 
 use super::render::{display_width, put_text};
 use super::{ClientShellConfig, ClientShellSnapshot};
@@ -32,6 +35,10 @@ const PERCENT_WIDTH: usize = 4;
 /// "23:40", "14.12", "login".
 const TIME_WIDTH: usize = 5;
 const COLUMN_GAP: usize = 2;
+const CODEX_LINE: &str = "codex";
+const FIVE_HOUR_MINUTES: u64 = 300;
+const WEEK_MINUTES: u64 = 10_080;
+const DAY_MINUTES: u64 = 1_440;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum UsageLevel {
@@ -150,21 +157,24 @@ fn login_rank(login: &str) -> usize {
         .unwrap_or(LEADING_LOGINS.len())
 }
 
-/// The header and a line per login, at the richest detail that fits `width`
-/// columns; the poorest when nothing fits, to be clipped. None for no logins.
+/// The header, a line per login and Codex's line, at the richest detail that
+/// fits `width` columns; the poorest when nothing fits, to be clipped. None
+/// for no lines.
 pub(super) fn fitting_lines(
     logins: &[LoginStatus],
+    codex: Option<&CodexLimits>,
     width: usize,
     now: u64,
     utc_offset_secs: i64,
 ) -> Vec<Vec<Piece>> {
-    if logins.is_empty() {
-        return Vec::new();
-    }
     let rows = logins
         .iter()
         .map(|status| login_row(status, now, utc_offset_secs))
+        .chain(codex.map(|limits| codex_row(limits, now, utc_offset_secs)))
         .collect::<Vec<_>>();
+    if rows.is_empty() {
+        return Vec::new();
+    }
     let detail = details()
         .find(|detail| table_width(&rows, *detail) <= width)
         .or_else(|| details().last())
@@ -307,6 +317,71 @@ fn login_row(status: &LoginStatus, now: u64, utc_offset_secs: i64) -> Row {
     }
 }
 
+/// Codex's shorter window under "5ч" and its longer under "нед"; a single
+/// window stands by its length. A missing window leaves its cells blank, a
+/// passed one shows "–", and a length the column does not name follows the
+/// line's name.
+fn codex_row(limits: &CodexLimits, now: u64, utc_offset_secs: i64) -> Row {
+    let mut windows = limits.windows.clone();
+    windows.sort_by_key(|window| window.minutes);
+    let (five_hour, week) = match windows.as_slice() {
+        [] => (None, None),
+        [only] if only.minutes < DAY_MINUTES => (Some(*only), None),
+        [only] => (None, Some(*only)),
+        [shorter, .., longer] => (Some(*shorter), Some(*longer)),
+    };
+    let cells = |window: Option<CodexWindow>| match window {
+        None => (Piece::blank(), Piece::blank()),
+        Some(window) if window.resets_at <= now => {
+            (Piece::new(UNKNOWN, Tone::Muted), Piece::blank())
+        }
+        Some(window) => {
+            let resets = if window.minutes < DAY_MINUTES {
+                clock(window.resets_at, utc_offset_secs)
+            } else {
+                week_resets(window.resets_at, now, utc_offset_secs)
+            };
+            (
+                percent_piece(window.percent),
+                Piece::new(resets, Tone::Muted),
+            )
+        }
+    };
+    let lengths = [(five_hour, FIVE_HOUR_MINUTES), (week, WEEK_MINUTES)]
+        .into_iter()
+        .filter_map(|(window, named)| {
+            window
+                .filter(|window| window.minutes != named)
+                .map(|window| window_length(window.minutes))
+        })
+        .collect::<Vec<_>>();
+    let login = if lengths.is_empty() {
+        CODEX_LINE.to_owned()
+    } else {
+        format!("{CODEX_LINE} {}", lengths.join("/"))
+    };
+    let (five_hour, five_hour_reset) = cells(five_hour);
+    let (week, week_reset) = cells(week);
+    Row {
+        login,
+        five_hour,
+        five_hour_reset,
+        week,
+        week_reset,
+    }
+}
+
+/// "2ч", "3д", "90м".
+fn window_length(minutes: u64) -> String {
+    if minutes.is_multiple_of(DAY_MINUTES) {
+        format!("{}д", minutes / DAY_MINUTES)
+    } else if minutes.is_multiple_of(60) {
+        format!("{}ч", minutes / 60)
+    } else {
+        format!("{minutes}м")
+    }
+}
+
 fn percent_piece(percent: u8) -> Piece {
     Piece::new(format!("{percent}%"), Tone::Usage(UsageLevel::of(percent)))
 }
@@ -369,9 +444,11 @@ pub(super) struct LoginTable {
 impl LoginTable {
     pub(super) fn of(snapshot: &ClientShellSnapshot, width: u16) -> Self {
         let logins = shown_logins(super::agent_insight_view::login_statuses(&snapshot.agents));
+        let codex = super::agent_insight_view::codex_limits(&snapshot.agents);
         Self {
             lines: fitting_lines(
                 &logins,
+                codex.as_ref(),
                 width as usize,
                 crate::pane_todo::unix_now(),
                 crate::pane_todo::cached_local_utc_offset_secs(),
@@ -436,7 +513,7 @@ mod tests {
     }
 
     fn texts(logins: &[LoginStatus], width: usize) -> Vec<String> {
-        fitting_lines(logins, width, NOW, RIGA)
+        fitting_lines(logins, None, width, NOW, RIGA)
             .iter()
             .map(|line| line_text(line))
             .collect()
@@ -498,7 +575,7 @@ mod tests {
                 " claude-cc-2   ⏸  19:30   80%  17:00",
             ]
         );
-        let lines = fitting_lines(&three_logins(), 35, NOW, RIGA);
+        let lines = fitting_lines(&three_logins(), None, 35, NOW, RIGA);
         let tone = |row: usize, text: &str| {
             lines[row]
                 .iter()
@@ -553,7 +630,7 @@ mod tests {
             limited_until: Some(0),
             ..login("claude-cc-2", 1)
         };
-        let lines = fitting_lines(&[held], 35, NOW, RIGA);
+        let lines = fitting_lines(&[held], None, 35, NOW, RIGA);
         assert_eq!(line_text(&lines[1]), "claude-cc-2 35%  ⏸         –");
         let tones = lines[1]
             .iter()
@@ -612,6 +689,105 @@ mod tests {
             ..login("claude-cc-2", 1)
         };
         assert_eq!(texts(&[full], 36)[1], "claude-cc-2 100%            –");
+    }
+
+    fn codex(windows: &[(u8, u64, u64)]) -> CodexLimits {
+        CodexLimits {
+            windows: windows
+                .iter()
+                .map(|&(percent, minutes, resets_at)| CodexWindow {
+                    percent,
+                    minutes,
+                    resets_at,
+                })
+                .collect(),
+        }
+    }
+
+    fn with_codex(logins: &[LoginStatus], limits: &CodexLimits, width: usize) -> Vec<String> {
+        fitting_lines(logins, Some(limits), width, NOW, RIGA)
+            .iter()
+            .map(|line| line_text(line))
+            .collect()
+    }
+
+    #[test]
+    fn codex_closes_the_table_in_the_logins_columns() {
+        let weekly = codex(&[(19, WEEK_MINUTES, NOW + 4 * DAY_SECS)]);
+        assert_eq!(
+            with_codex(&three_logins(), &weekly, 35),
+            [
+                "             5ч  сброс   нед  сброс",
+                "claude       9%  23:40   65%  11.12",
+                "claude-cc     –          99%  10.12",
+                "claude-cc-2   ⏸  19:30   80%  17:00",
+                "codex                    19%  11.12",
+            ]
+        );
+        let both = codex(&[
+            (82, WEEK_MINUTES, NOW + 4 * DAY_SECS),
+            (7, FIVE_HOUR_MINUTES, NOW + 2 * HOUR + 5 * 60),
+        ]);
+        assert_eq!(
+            with_codex(&three_logins(), &both, 35)[4],
+            "codex        7%  14:05   82%  11.12"
+        );
+        let lines = fitting_lines(&three_logins(), Some(&both), 35, NOW, RIGA);
+        let tone = |text: &str| {
+            lines[4]
+                .iter()
+                .find(|piece| piece.text == text)
+                .map(|piece| piece.tone)
+        };
+        assert_eq!(tone("codex"), Some(Tone::Login));
+        assert_eq!(tone("7%"), Some(Tone::Usage(UsageLevel::Normal)));
+        assert_eq!(tone("82%"), Some(Tone::Usage(UsageLevel::Warning)));
+        assert_eq!(tone("14:05"), Some(Tone::Muted));
+    }
+
+    #[test]
+    fn codex_alone_still_has_the_header() {
+        let weekly = codex(&[(19, WEEK_MINUTES, NOW + 4 * DAY_SECS)]);
+        assert_eq!(
+            with_codex(&[], &weekly, 35),
+            [
+                "        5ч  сброс   нед  сброс",
+                " codex              19%  11.12"
+            ]
+        );
+        assert!(fitting_lines(&[], None, 35, NOW, RIGA).is_empty());
+    }
+
+    #[test]
+    fn a_passed_codex_window_shows_a_dash_and_a_missing_one_stays_blank() {
+        let passed = codex(&[
+            (97, FIVE_HOUR_MINUTES, NOW - 60),
+            (42, WEEK_MINUTES, NOW + 4 * DAY_SECS),
+        ]);
+        assert_eq!(
+            with_codex(&three_logins(), &passed, 35)[4],
+            "codex         –          42%  11.12"
+        );
+        let weekly_passed = codex(&[(19, WEEK_MINUTES, NOW)]);
+        assert_eq!(
+            with_codex(&[], &weekly_passed, 35)[1],
+            " codex                –"
+        );
+    }
+
+    #[test]
+    fn a_codex_window_of_another_length_is_named_after_codex() {
+        let hourly = codex(&[(30, 60, NOW + HOUR)]);
+        assert_eq!(with_codex(&[], &hourly, 35)[1], " codex 1ч 30%  13:00");
+        let odd = codex(&[
+            (30, 120, NOW + HOUR),
+            (50, 3 * DAY_MINUTES, NOW + 2 * DAY_SECS),
+        ]);
+        assert_eq!(
+            with_codex(&[], &odd, 35)[1],
+            "codex 2ч/3д 30%  13:00   50%  09.12"
+        );
+        assert_eq!(window_length(90), "90м");
     }
 
     #[test]

@@ -47,6 +47,7 @@ fn push_insight_tokens(
     app: &app::App,
     pane_id: &str,
     logins_json: &str,
+    codex_limits_json: Option<&str>,
     tokens: &mut Vec<(String, String)>,
 ) {
     tokens.retain(|(key, _)| !crate::agent_insight::ALL_TOKENS.contains(&key.as_str()));
@@ -62,7 +63,7 @@ fn push_insight_tokens(
     else {
         return;
     };
-    tokens.extend(app.agent_insight_tokens(terminal, logins_json));
+    tokens.extend(app.agent_insight_tokens(terminal, logins_json, codex_limits_json));
 }
 
 /// Carries the display labels of the agent's session to the TUI as reserved
@@ -241,6 +242,9 @@ pub(super) fn snapshot_with_completions(
         })
         .collect();
     let logins_json = serde_json::to_string(&app.claude_login_statuses()).unwrap_or_default();
+    let codex_limits_json = app
+        .codex_limits()
+        .and_then(|limits| serde_json::to_string(limits).ok());
     let agents = snapshot
         .agents
         .into_iter()
@@ -251,7 +255,13 @@ pub(super) fn snapshot_with_completions(
             state_labels.sort_by(|left, right| left.0.cmp(&right.0));
             let mut tokens = agent.tokens.into_iter().collect::<Vec<_>>();
             push_todo_tokens(app, &pane_id, &mut tokens);
-            push_insight_tokens(app, &pane_id, &logins_json, &mut tokens);
+            push_insight_tokens(
+                app,
+                &pane_id,
+                &logins_json,
+                codex_limits_json.as_deref(),
+                &mut tokens,
+            );
             push_label_tokens(app, &pane_id, &mut tokens);
             tokens.sort_by(|left, right| left.0.cmp(&right.0));
             protocol::ClientShellAgent {

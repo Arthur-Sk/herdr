@@ -1,7 +1,8 @@
 //! Keeps what each Claude terminal's transcript says fresh (see
 //! `crate::agent_insight`): the server wakes every couple of seconds while a
 //! Claude agent runs, rereads only transcripts that changed, and reports a
-//! change so clients get a new snapshot.
+//! change so clients get a new snapshot. The logins' usage records and the
+//! Codex CLI's session logs are reread on a slower cadence.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -9,6 +10,7 @@ use std::time::{Duration, Instant};
 use super::App;
 use crate::agent_insight::{AgentInsightState, LimitHit, LoginStatus, UsageRecords, UsageWindow};
 use crate::api::schema::{AgentInsightInfo, AgentInsightLimit, AgentInsightLimitKind};
+use crate::codex_limits::{CodexLimits, CodexLimitsReader};
 
 const REFRESH_EVERY: Duration = Duration::from_secs(2);
 /// While an asked-for exit or a continue waits, the server checks this often.
@@ -30,6 +32,7 @@ pub(crate) struct AgentInsightTimers {
     logins_read_at: Option<Instant>,
     usage_records: UsageRecords,
     usage_records_read_at: Option<Instant>,
+    codex_limits: CodexLimitsReader,
 }
 
 impl AgentInsightTimers {
@@ -173,6 +176,9 @@ impl App {
         {
             self.agent_insight.usage_records_read_at = Some(now);
             changed |= self.agent_insight.usage_records.refresh(&home);
+            if let Ok(codex_dir) = crate::integration::codex_dir() {
+                changed |= self.agent_insight.codex_limits.refresh(&codex_dir);
+            }
         }
         self.agent_insight.next_refresh = if followups {
             Some(now + FOLLOWUP_EVERY)
@@ -230,12 +236,18 @@ impl App {
         statuses
     }
 
+    /// The Codex CLI's limits as its newest session log records them.
+    pub(crate) fn codex_limits(&self) -> Option<&CodexLimits> {
+        self.agent_insight.codex_limits.limits()
+    }
+
     /// The reserved tokens a Claude agent's row carries (see
     /// `crate::agent_insight`).
     pub(crate) fn agent_insight_tokens(
         &self,
         terminal: &crate::terminal::TerminalState,
         logins_json: &str,
+        codex_limits_json: Option<&str>,
     ) -> Vec<(String, String)> {
         use crate::agent_insight as insight;
 
@@ -244,6 +256,12 @@ impl App {
             return Vec::new();
         }
         let mut tokens = vec![(insight::LOGINS_TOKEN.to_owned(), logins_json.to_owned())];
+        if let Some(codex_limits_json) = codex_limits_json {
+            tokens.push((
+                insight::CODEX_LIMITS_TOKEN.to_owned(),
+                codex_limits_json.to_owned(),
+            ));
+        }
         let found = &state.insight;
         if let Some(message) = &found.last_message {
             tokens.push((insight::EXCERPT_TOKEN.to_owned(), message.excerpt.clone()));

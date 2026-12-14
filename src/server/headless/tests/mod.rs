@@ -8200,7 +8200,7 @@ fn claude_session_report_brings_the_transcript_question_to_the_row() {
     let tokens = |server: &HeadlessServer| {
         server
             .app
-            .agent_insight_tokens(&server.app.state.terminals[&terminal_id], "[]")
+            .agent_insight_tokens(&server.app.state.terminals[&terminal_id], "[]", None)
             .into_iter()
             .collect::<std::collections::HashMap<_, _>>()
     };

@@ -7,7 +7,8 @@
 //!
 //! Also here: the Claude logins this machine has (`~/.claude` and every
 //! `~/.claude-<id>` with credentials, run as `claude` / `claude-<id>`) and what
-//! a status line recorded about their rate limits.
+//! a status line recorded about their rate limits; the Codex CLI's limits ride
+//! along with them (`crate::codex_limits`).
 
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -25,6 +26,9 @@ pub(crate) const MODEL_TOKEN: &str = "herdr.model";
 pub(crate) const LOGIN_TOKEN: &str = "herdr.login";
 /// JSON list of every login with what is known of its limits (`LoginStatus`).
 pub(crate) const LOGINS_TOKEN: &str = "herdr.logins";
+/// JSON of the Codex CLI's rate limits (`crate::codex_limits::CodexLimits`),
+/// while its session logs record any.
+pub(crate) const CODEX_LIMITS_TOKEN: &str = "herdr.codex_limits";
 /// A usage limit stops the agent: when it resets in Unix seconds, or "login"
 /// when the login itself expired.
 pub(crate) const LIMIT_TOKEN: &str = "herdr.limit";
@@ -36,13 +40,14 @@ pub(crate) const RESUME_TOKEN: &str = "herdr.resume";
 pub(crate) const STOPPED_AT_TOKEN: &str = "herdr.stopped_at";
 
 /// Every token above, which only the server may set.
-pub(crate) const ALL_TOKENS: [&str; 10] = [
+pub(crate) const ALL_TOKENS: [&str; 11] = [
     QUESTION_TOKEN,
     EXCERPT_TOKEN,
     CONTEXT_TOKEN,
     MODEL_TOKEN,
     LOGIN_TOKEN,
     LOGINS_TOKEN,
+    CODEX_LIMITS_TOKEN,
     LIMIT_TOKEN,
     CONTINUE_TOKEN,
     RESUME_TOKEN,
@@ -164,7 +169,7 @@ pub(crate) fn read_transcript_insight(
 }
 
 /// The last `max` bytes of a file, and whether that is all of it.
-fn read_tail(path: &Path, max: u64) -> Option<(String, bool)> {
+pub(crate) fn read_tail(path: &Path, max: u64) -> Option<(String, bool)> {
     let mut file = std::fs::File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
     let start = len.saturating_sub(max);

@@ -3,6 +3,7 @@
 //! that holds it, how full its context is, its login and model.
 
 use crate::agent_insight::{self as insight, LimitHit, LoginStatus};
+use crate::codex_limits::CodexLimits;
 use crate::protocol::ClientShellAgent;
 
 /// From this many tokens in context the row shows the count.
@@ -105,16 +106,26 @@ impl Attention {
 
 /// The logins and what is known of them, as any Claude agent's tokens carry.
 pub(super) fn login_statuses(agents: &[ClientShellAgent]) -> Vec<LoginStatus> {
-    agents
-        .iter()
-        .find_map(|agent| {
-            agent
-                .tokens
-                .iter()
-                .find(|(key, _)| key == insight::LOGINS_TOKEN)
-                .and_then(|(_, value)| serde_json::from_str(value).ok())
-        })
-        .unwrap_or_default()
+    shared_token(agents, insight::LOGINS_TOKEN).unwrap_or_default()
+}
+
+/// The Codex CLI's limits, carried along with the logins.
+pub(super) fn codex_limits(agents: &[ClientShellAgent]) -> Option<CodexLimits> {
+    shared_token(agents, insight::CODEX_LIMITS_TOKEN)
+}
+
+/// A JSON token every Claude agent carries alike, from the first that has it.
+fn shared_token<T: serde::de::DeserializeOwned>(
+    agents: &[ClientShellAgent],
+    name: &str,
+) -> Option<T> {
+    agents.iter().find_map(|agent| {
+        agent
+            .tokens
+            .iter()
+            .find(|(key, _)| key == name)
+            .and_then(|(_, value)| serde_json::from_str(value).ok())
+    })
 }
 
 /// "212k", "1.2M".

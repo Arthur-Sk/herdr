@@ -522,6 +522,45 @@ fn the_pinned_section_gives_each_login_with_a_live_agent_a_line_above_the_head()
     assert!(line(7).trim_start().starts_with("cc-2"), "{:?}", line(7));
 }
 
+#[test]
+fn the_codex_line_closes_the_logins_table() {
+    let mut config = directions_config();
+    config.agents_above_spaces = true;
+    let resets_at = crate::pane_todo::unix_now() + 3 * 86_400;
+    let codex =
+        format!(r#"{{"windows":[{{"percent":19,"minutes":10080,"resets_at":{resets_at}}}]}}"#);
+    let mut agents = agents_with_logins();
+    for agent in &mut agents {
+        agent.tokens.push((
+            crate::agent_insight::CODEX_LIMITS_TOKEN.to_owned(),
+            codex.clone(),
+        ));
+    }
+    let mut state = state_with(agents, config);
+    let lines = sidebar_lines(&mut state);
+    let text = lines.join("\n");
+    // A rule, the header, three logins, Codex, a rule and the head.
+    let header = lines.len() - 7;
+
+    assert!(is_rule(&lines[header - 1]), "{text}");
+    assert_eq!(
+        lines[header].split_whitespace().collect::<Vec<_>>(),
+        ["5ч", "сброс", "нед"]
+    );
+    let codex_line = &lines[header + 4];
+    assert_eq!(
+        codex_line.split_whitespace().collect::<Vec<_>>(),
+        ["codex", "19%"],
+        "{text}"
+    );
+    assert_eq!(
+        column_of(codex_line, "19%"),
+        column_of(&lines[header + 1], "12%")
+    );
+    assert!(is_rule(&lines[header + 5]), "{text}");
+    assert!(lines[header + 6].contains("Head"), "{text}");
+}
+
 fn agents_with_logins() -> Vec<crate::protocol::ClientShellAgent> {
     let resets_at = crate::pane_todo::unix_now() + 3_600;
     let logins = format!(
