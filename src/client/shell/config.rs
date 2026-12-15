@@ -57,6 +57,8 @@ impl ClientShellState {
                 .then_some(self.sidebar_collapsed),
             agent_panel_sort: None,
             agent_panel_view: None,
+            pinned_sort: (self.config.pinned_sort != super::pin_sort::PinnedSort::Custom)
+                .then_some(self.config.pinned_sort),
             spaces_collapsed: self.spaces_collapsed.then_some(true),
             collapsed_groups,
             remote_collapsed_groups,
@@ -206,6 +208,7 @@ impl ClientShellConfig {
             spaces: config.ui.sidebar.spaces.clone(),
             agents: config.ui.sidebar.agents.clone(),
             agent_panel_sort: config.ui.agent_panel_sort,
+            pinned_sort: Default::default(),
             agents_above_spaces: config.ui.agents_above_spaces,
             status_indicators: config.ui.status_indicators,
             sound_enabled: config.ui.sound.enabled,

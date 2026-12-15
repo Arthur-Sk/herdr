@@ -64,6 +64,13 @@ pub(super) struct ClientChromePreferences {
     /// fails on a value it does not know and would drop the whole layout.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) agent_panel_view: Option<crate::config::AgentPanelSortConfig>,
+    /// The pinned section's order other than the pins' own.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "super::pin_sort::lenient"
+    )]
+    pub(super) pinned_sort: Option<super::pin_sort::PinnedSort>,
     /// The spaces section folded to its header, where the agents panel
     /// stands above it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -217,6 +224,7 @@ pub(super) fn merge(
             ours.agent_panel_view,
             theirs.agent_panel_view,
         ),
+        pinned_sort: pick(&base.pinned_sort, ours.pinned_sort, theirs.pinned_sort),
         spaces_collapsed: pick(
             &base.spaces_collapsed,
             ours.spaces_collapsed,

@@ -128,9 +128,12 @@ pub(crate) fn render_collapsed_sidebar(
         detail_area.height.saturating_sub(1),
     );
     let agent_order = match folders.filter(|_| snapshot.agent_view_label.is_none()) {
-        Some(folders) => {
-            super::super::folders::agent_panel_order(snapshot, folders, config.agent_panel_sort)
-        }
+        Some(folders) => super::super::folders::agent_panel_order(
+            snapshot,
+            folders,
+            config.agent_panel_sort,
+            config.pinned_sort,
+        ),
         None => super::ordered_agent_pane_ids(snapshot, config.agent_panel_sort),
     };
     for (index, pane_id) in agent_order

@@ -1363,6 +1363,7 @@ pub(super) fn agent_panel_order(
     snapshot: &ClientShellSnapshot,
     folders: &SidebarFolders,
     view: AgentPanelSortConfig,
+    pinned: super::pin_sort::PinnedSort,
 ) -> Vec<String> {
     let listed = match view {
         AgentPanelSortConfig::Priority => without_section(snapshot, priority_agent_order(snapshot)),
@@ -1373,7 +1374,7 @@ pub(super) fn agent_panel_order(
             agent_order_in_folders(snapshot, listed_in_spaces_order(snapshot), folders)
         }
     };
-    let mut order = super::agent_pins::section_agents(snapshot);
+    let mut order = super::agent_pins::section_order(snapshot, pinned);
     order.extend(listed);
     order
 }

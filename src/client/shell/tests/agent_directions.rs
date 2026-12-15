@@ -1,9 +1,9 @@
 use super::*;
 use crate::config::AgentPanelSortConfig;
 
-const SIZE: (u16, u16) = (110, 40);
+pub(super) const SIZE: (u16, u16) = (110, 40);
 
-fn labelled(
+pub(super) fn labelled(
     workspace_id: &str,
     status: AgentStatus,
     labels: &[(&str, &str)],
@@ -30,7 +30,7 @@ fn labelled(
 }
 
 /// One space with one tab and pane per agent.
-fn state_with(
+pub(super) fn state_with(
     agents: Vec<crate::protocol::ClientShellAgent>,
     config: ClientShellConfig,
 ) -> ClientShellState {
@@ -148,7 +148,7 @@ fn direction_agents() -> Vec<crate::protocol::ClientShellAgent> {
 }
 
 /// The sidebar's lines, right ends trimmed.
-fn sidebar_lines(state: &mut ClientShellState) -> Vec<String> {
+pub(super) fn sidebar_lines(state: &mut ClientShellState) -> Vec<String> {
     let frame = state.compose(SIZE.0, SIZE.1).expect("sidebar frame");
     let width = state.sidebar_width as usize;
     frame
@@ -165,14 +165,14 @@ fn sidebar_lines(state: &mut ClientShellState) -> Vec<String> {
         .collect()
 }
 
-fn line_of(lines: &[String], text: &str) -> usize {
+pub(super) fn line_of(lines: &[String], text: &str) -> usize {
     lines
         .iter()
         .position(|line| line.contains(text))
         .unwrap_or_else(|| panic!("{text:?} in\n{}", lines.join("\n")))
 }
 
-fn shown_agents(state: &ClientShellState) -> Vec<String> {
+pub(super) fn shown_agents(state: &ClientShellState) -> Vec<String> {
     state
         .hits
         .agents
@@ -181,7 +181,7 @@ fn shown_agents(state: &ClientShellState) -> Vec<String> {
         .collect()
 }
 
-fn click(state: &mut ClientShellState, rect: Rect) {
+pub(super) fn click(state: &mut ClientShellState, rect: Rect) {
     for kind in [
         MouseEventKind::Down(MouseButton::Left),
         MouseEventKind::Up(MouseButton::Left),
@@ -576,14 +576,19 @@ fn agents_with_logins() -> Vec<crate::protocol::ClientShellAgent> {
     agents
 }
 
-fn pin(agent: &mut crate::protocol::ClientShellAgent, order: u64) {
+pub(super) fn pin(agent: &mut crate::protocol::ClientShellAgent, order: u64) {
     agent
         .tokens
         .push((crate::agent_pin::PIN_TOKEN.to_owned(), order.to_string()));
 }
 
-fn is_rule(line: &str) -> bool {
+pub(super) fn is_rule(line: &str) -> bool {
     !line.is_empty() && line.chars().all(|c| c == '─')
+}
+
+/// The rule above two pins or more, which names their order.
+pub(super) fn is_pins_rule(line: &str) -> bool {
+    line.strip_suffix(" custom").is_some_and(is_rule)
 }
 
 fn column_of(line: &str, needle: &str) -> usize {
@@ -592,13 +597,16 @@ fn column_of(line: &str, needle: &str) -> usize {
         .unwrap_or_else(|| panic!("{needle:?} in {line:?}"))
 }
 
-fn press(state: &mut ClientShellState, action: crate::input::KeybindAction) -> ClientShellInput {
+pub(super) fn press(
+    state: &mut ClientShellState,
+    action: crate::input::KeybindAction,
+) -> ClientShellInput {
     let mut outcome = ClientShellInput::default();
     state.record_binding(crate::input::KeybindMatch::Action(action), &mut outcome);
     outcome
 }
 
-fn requested(outcome: &ClientShellInput) -> Vec<crate::api::schema::Method> {
+pub(super) fn requested(outcome: &ClientShellInput) -> Vec<crate::api::schema::Method> {
     outcome
         .actions
         .iter()
@@ -609,7 +617,7 @@ fn requested(outcome: &ClientShellInput) -> Vec<crate::api::schema::Method> {
         .collect()
 }
 
-fn focused_by(outcome: &ClientShellInput) -> Vec<String> {
+pub(super) fn focused_by(outcome: &ClientShellInput) -> Vec<String> {
     requested(outcome)
         .into_iter()
         .filter_map(|method| match method {
@@ -619,7 +627,7 @@ fn focused_by(outcome: &ClientShellInput) -> Vec<String> {
         .collect()
 }
 
-fn pin_set(outcome: &ClientShellInput) -> (String, bool, i32) {
+pub(super) fn pin_set(outcome: &ClientShellInput) -> (String, bool, i32) {
     match &requested(outcome)[..] {
         [crate::api::schema::Method::AgentPinSet(params)] => {
             (params.target.clone(), params.pinned, params.move_by)
@@ -628,7 +636,7 @@ fn pin_set(outcome: &ClientShellInput) -> (String, bool, i32) {
     }
 }
 
-fn agent_rect(state: &ClientShellState, pane_id: &str) -> Rect {
+pub(super) fn agent_rect(state: &ClientShellState, pane_id: &str) -> Rect {
     state
         .hits
         .agents
@@ -638,7 +646,7 @@ fn agent_rect(state: &ClientShellState, pane_id: &str) -> Rect {
         .unwrap_or_else(|| panic!("{pane_id} row"))
 }
 
-fn left_click(state: &mut ClientShellState, rect: Rect) -> ClientShellInput {
+pub(super) fn left_click(state: &mut ClientShellState, rect: Rect) -> ClientShellInput {
     let mut outcome = ClientShellInput::default();
     for kind in [
         MouseEventKind::Down(MouseButton::Left),
@@ -656,7 +664,7 @@ fn left_click(state: &mut ClientShellState, rect: Rect) -> ClientShellInput {
     outcome
 }
 
-fn menu_actions(state: &ClientShellState) -> Vec<ClientContextMenuAction> {
+pub(super) fn menu_actions(state: &ClientShellState) -> Vec<ClientContextMenuAction> {
     match state.overlay.as_ref() {
         Some(ClientShellOverlay::ContextMenu(menu)) => {
             menu.items().iter().map(|item| item.action).collect()
@@ -665,7 +673,10 @@ fn menu_actions(state: &ClientShellState) -> Vec<ClientContextMenuAction> {
     }
 }
 
-fn choose(state: &mut ClientShellState, action: ClientContextMenuAction) -> ClientShellInput {
+pub(super) fn choose(
+    state: &mut ClientShellState,
+    action: ClientContextMenuAction,
+) -> ClientShellInput {
     let index = menu_actions(state)
         .iter()
         .position(|candidate| *candidate == action)
@@ -701,7 +712,7 @@ fn pinned_agents_stand_under_the_head_in_their_order_and_leave_the_list_in_every
         assert!(lines[0].contains("spaces"), "{view:?}\n{text}");
         assert!(is_rule(&lines[top]), "{view:?}\n{text}");
         assert!(lines[top + 1].contains("Head"), "{view:?}\n{text}");
-        assert!(is_rule(&lines[top + 2]), "{view:?}\n{text}");
+        assert!(is_pins_rule(&lines[top + 2]), "{view:?}\n{text}");
         assert!(lines[top + 3].contains("claude"), "{view:?}\n{text}");
         assert!(lines[top + 4].contains("coder"), "{view:?}\n{text}");
         assert_eq!(
@@ -928,9 +939,14 @@ fn the_pinned_section_fits_sidebars_36_and_42_wide() {
             );
         }
         let rule = "─".repeat(usize::from(width) - 1);
-        for row in [top, top + 5, top + 7] {
+        for row in [top, top + 5] {
             assert_eq!(lines[row], rule, "{width}\n{text}");
         }
+        assert_eq!(
+            lines[top + 7],
+            format!("{} custom", &rule[.."─".len() * (usize::from(width) - 8)]),
+            "{width}\n{text}"
+        );
         assert!(lines[top + 6].contains("Head · claude"), "{width}\n{text}");
         assert!(
             lines[top + 8].contains("thex-head · claude-cc"),
@@ -1159,7 +1175,7 @@ fn dragging_the_pinned_rule_up_makes_the_section_taller_in_both_orders() {
         // The parts stand right under the rule, the lines below them empty.
         assert!(is_rule(&lines[raised]), "{text}");
         assert!(lines[raised + 1].contains("Head"), "{text}");
-        assert!(is_rule(&lines[raised + 2]), "{text}");
+        assert!(is_pins_rule(&lines[raised + 2]), "{text}");
         assert!(lines[raised + 3].contains("claude"), "{text}");
         assert!(lines[raised + 4].contains("coder"), "{text}");
         assert!(lines[raised + 5..].iter().all(String::is_empty), "{text}");
@@ -1193,7 +1209,7 @@ fn a_pinned_section_dragged_below_its_content_counts_the_pins_that_do_not_fit() 
         let text = lines.join("\n");
         assert!(is_rule(&lines[last - 4]), "{text}");
         assert!(lines[last - 3].contains("Head"), "{text}");
-        assert!(is_rule(&lines[last - 2]), "{text}");
+        assert!(is_pins_rule(&lines[last - 2]), "{text}");
         assert!(lines[last - 1].contains("claude"), "{text}");
         assert_eq!(lines[last], " +3 pinned", "{text}");
         assert_eq!(state.hits.sidebar_sections.bottom() as usize, last - 4);

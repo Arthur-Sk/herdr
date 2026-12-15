@@ -24,6 +24,8 @@ pub(crate) struct ClientShellConfig {
     pub(super) spaces: SpacesSidebarConfig,
     pub(super) agents: crate::config::AgentsSidebarConfig,
     pub(super) agent_panel_sort: crate::config::AgentPanelSortConfig,
+    /// The order of the pinned section, kept in the layout file only.
+    pub(super) pinned_sort: super::pin_sort::PinnedSort,
     pub(super) agents_above_spaces: bool,
     pub(super) status_indicators: crate::config::StatusIndicatorStyle,
     pub(super) sound_enabled: bool,
@@ -109,6 +111,8 @@ pub(super) struct ShellHitMap {
     pub(super) agent_scroll_metrics: Option<crate::pane::ScrollMetrics>,
     pub(super) agent_max_scroll: usize,
     pub(super) agent_sort_toggle: Rect,
+    /// The pinned section's order on the rule above its pins; a click switches it.
+    pub(super) pinned_sort_toggle: Rect,
     pub(super) sidebar_divider: Rect,
     /// The part of the sidebar the spaces and the agents share, under its top.
     pub(super) sidebar_sections: Rect,
@@ -1332,6 +1336,7 @@ impl ClientShellState {
         if let Some(sort) = agent_view {
             config.agent_panel_sort = sort;
         }
+        config.pinned_sort = preferences.pinned_sort.unwrap_or_default();
         let mut remote_collapsed_groups = HashMap::<ClientEndpointId, HashSet<String>>::new();
         for saved in preferences.remote_collapsed_groups {
             let Ok(profile_id) = crate::client::endpoint::ProfileId::parse(saved.profile_id) else {

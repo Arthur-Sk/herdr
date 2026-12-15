@@ -1,10 +1,12 @@
 //! The agents in the pinned section at the bottom of the sidebar: the head,
 //! which the labels of its session pin (see `crate::agent_labels`), then the
-//! agents a person pinned (see `crate::agent_pin`) in the order they were
-//! pinned. Every view of the agents list leaves them out, so none shows twice.
+//! agents a person pinned (see `crate::agent_pin`), in the pins' order or
+//! another the person picked (see `pin_sort`). Every view of the agents list
+//! leaves them out, so none shows twice.
 
 use crate::protocol::ClientShellAgent;
 
+use super::pin_sort::{PinnedAgent, PinnedSort};
 use super::ClientShellSnapshot;
 
 /// The head: the first agent, in the server's order, whose labels pin it.
@@ -45,12 +47,36 @@ pub(super) fn pinned_agents(snapshot: &ClientShellSnapshot) -> Vec<String> {
         .collect()
 }
 
+/// The pinned agents under the head in the order the section shows them.
+pub(super) fn shown_pins(snapshot: &ClientShellSnapshot, sort: PinnedSort) -> Vec<String> {
+    let pins = pinned_agents(snapshot)
+        .into_iter()
+        .filter_map(|pane_id| {
+            let agent = snapshot
+                .agents
+                .iter()
+                .find(|agent| agent.pane_id == pane_id)?;
+            Some(PinnedAgent {
+                name: super::agent_directions::pinned_name(agent),
+                group: super::folders::AgentGroup::of_agent(agent),
+                pane_id,
+            })
+        })
+        .collect();
+    super::pin_sort::sorted(pins, sort)
+}
+
 /// Every agent in the pinned section, head first.
 pub(super) fn section_agents(snapshot: &ClientShellSnapshot) -> Vec<String> {
+    section_order(snapshot, PinnedSort::Custom)
+}
+
+/// Every agent in the pinned section in the order it shows them, head first.
+pub(super) fn section_order(snapshot: &ClientShellSnapshot, sort: PinnedSort) -> Vec<String> {
     head_agent(snapshot)
         .map(|agent| agent.pane_id.clone())
         .into_iter()
-        .chain(pinned_agents(snapshot))
+        .chain(shown_pins(snapshot, sort))
         .collect()
 }
 

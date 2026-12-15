@@ -107,7 +107,12 @@ impl ClientShellState {
                 self.config.agent_panel_sort,
             );
         }
-        folders::agent_panel_order(snapshot, &self.folders, self.config.agent_panel_sort)
+        folders::agent_panel_order(
+            snapshot,
+            &self.folders,
+            self.config.agent_panel_sort,
+            self.config.pinned_sort,
+        )
     }
 
     pub(super) fn open_move_to_folder(&mut self, item: FolderItem) {
@@ -581,6 +586,14 @@ impl ClientShellState {
         outcome.repaint = true;
     }
 
+    /// Switches the pinned section to its next order. Kept in the chrome
+    /// preferences; the pins' own order stays as it is.
+    pub(super) fn toggle_pinned_sort(&mut self, outcome: &mut ClientShellInput) {
+        self.config.pinned_sort = self.config.pinned_sort.next();
+        self.persist_chrome_preferences(outcome);
+        outcome.repaint = true;
+    }
+
     fn folder_hit_at(&self, point: (u16, u16)) -> Option<&FolderHit> {
         self.hits
             .folders
@@ -796,6 +809,7 @@ impl ClientShellState {
             snapshot,
             &self.folders,
             crate::config::AgentPanelSortConfig::Spaces,
+            self.config.pinned_sort,
         );
         let position = |pane_id: &str| order.iter().position(|candidate| candidate == pane_id);
         Some((sibling.clone(), position(pane_id) < position(sibling)))
@@ -824,6 +838,7 @@ impl ClientShellState {
             snapshot,
             &self.folders,
             crate::config::AgentPanelSortConfig::Spaces,
+            self.config.pinned_sort,
         )
         .into_iter()
         .filter(|candidate| folder_of(candidate) == folder)

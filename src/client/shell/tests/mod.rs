@@ -263,6 +263,7 @@ mod link_hover;
 mod mobile;
 mod mouse_selection;
 mod pane_todo;
+mod pinned_sort;
 mod popup_focus_projection;
 mod sidebar_folders;
 mod startup_overlays;

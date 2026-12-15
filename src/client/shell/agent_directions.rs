@@ -342,18 +342,7 @@ pub(super) fn labelled_agent_row(
         .iter()
         .find(|agent| agent.pane_id == pane_id)?;
     let labels = labels_of(agent);
-    let name = labels.name.clone().or_else(|| {
-        let own = agent
-            .display_agent
-            .as_deref()
-            .or(agent.name.as_deref())
-            .or(agent.agent.as_deref())
-            .or(agent.title.as_deref())?;
-        Some(match (own, row.insight.login.as_deref()) {
-            ("claude", Some(login)) => login.to_owned(),
-            (own, _) => own.to_owned(),
-        })
-    });
+    let name = shown_name(agent, &labels, row.insight.login.as_deref());
     let token = |kind| ResolvedToken {
         kind,
         style: Default::default(),
@@ -415,6 +404,37 @@ pub(super) fn labelled_agent_row(
         vec![first, second]
     };
     Some(row)
+}
+
+/// The name a row of these views shows: the `name` label, else the agent's
+/// own, a Claude agent's login in place of plain "claude".
+fn shown_name(
+    agent: &ClientShellAgent,
+    labels: &AgentLabels,
+    login: Option<&str>,
+) -> Option<String> {
+    labels.name.clone().or_else(|| {
+        let own = agent
+            .display_agent
+            .as_deref()
+            .or(agent.name.as_deref())
+            .or(agent.agent.as_deref())
+            .or(agent.title.as_deref())?;
+        Some(match (own, login) {
+            ("claude", Some(login)) => login.to_owned(),
+            (own, _) => own.to_owned(),
+        })
+    })
+}
+
+/// The name an agent's row shows in the pinned section.
+pub(super) fn pinned_name(agent: &ClientShellAgent) -> String {
+    let login = agent
+        .tokens
+        .iter()
+        .find(|(key, _)| key == crate::agent_insight::LOGIN_TOKEN)
+        .map(|(_, login)| login.as_str());
+    shown_name(agent, &labels_of(agent), login).unwrap_or_default()
 }
 
 /// When the agent ended its last turn, in Unix seconds, as the server read it

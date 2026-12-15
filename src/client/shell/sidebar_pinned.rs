@@ -1,9 +1,14 @@
 //! The pinned section at the bottom of the sidebar, below the spaces and the
 //! agents list in every view: the logins' limits, the head, then the pinned
-//! agents, each part under a rule and one line per agent. It never scrolls,
-//! and the agents in it leave the list above (see `agent_pins`).
+//! agents, each part under a rule and one line per agent. The rule above the
+//! pins names their order (see `pin_sort`), which a click on it switches. It
+//! never scrolls, and the agents in it leave the list above (see `agent_pins`).
 
-use ratatui::{buffer::Buffer, layout::Rect, style::Style};
+use ratatui::{
+    buffer::Buffer,
+    layout::Rect,
+    style::{Modifier, Style},
+};
 
 use super::agent_sidebar::AgentRow;
 use super::login_limits::LoginTable;
@@ -81,6 +86,7 @@ pub(super) fn render_pinned_section(
         agent_line(buffer, &mut y, row);
     }
     if let Some(shown) = section.shown_pins {
+        let rule_y = y;
         rule(buffer, &mut y);
         for row in &section.pinned[..shown] {
             agent_line(buffer, &mut y, row);
@@ -96,8 +102,45 @@ pub(super) fn render_pinned_section(
                 Style::default().fg(config.palette.overlay0),
             );
         }
+        if section.pinned.len() > 1 {
+            render_sort_toggle(
+                buffer,
+                Rect::new(area.x, rule_y, area.width, 1),
+                config,
+                hits,
+            );
+        }
     }
     height
+}
+
+/// The pins' order at the right end of their rule, as the agents header names its view.
+fn render_sort_toggle(
+    buffer: &mut Buffer,
+    rule: Rect,
+    config: &ClientShellConfig,
+    hits: &mut ShellHitMap,
+) {
+    let label = config.pinned_sort.label();
+    let width = display_width(label);
+    if width + 2 > rule.width {
+        return;
+    }
+    let label_rect = Rect::new(rule.right() - width, rule.y, width, 1);
+    put_text(buffer, label_rect.x - 1, rule.y, 1, " ", Style::default());
+    put_text(
+        buffer,
+        label_rect.x,
+        rule.y,
+        width,
+        label,
+        Style::default()
+            .fg(config.palette.overlay0)
+            .add_modifier(Modifier::BOLD),
+    );
+    if config.mouse_capture {
+        hits.pinned_sort_toggle = label_rect;
+    }
 }
 
 /// The parts of the section that fit its lines, each under a rule of its own.
@@ -131,7 +174,7 @@ impl PinnedSection {
             used += 2;
         }
 
-        let pinned = super::agent_pins::pinned_agents(snapshot)
+        let pinned = super::agent_pins::shown_pins(snapshot, config.pinned_sort)
             .into_iter()
             .filter_map(|pane_id| {
                 super::agent_directions::labelled_agent_row(snapshot, &pane_id, config, true)

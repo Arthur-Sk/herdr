@@ -491,10 +491,12 @@ impl ClientShellState {
             return None;
         }
         let pinned = super::agent_pins::pinned_by_person(self.snapshot.as_deref()?);
+        // The pins' own order moves only while the section shows it.
+        let custom = self.config.pinned_sort == super::pin_sort::PinnedSort::Custom;
         Some(match pinned.iter().position(|pinned| pinned == pane_id) {
             Some(place) => PinMenu::Pinned {
-                first: place == 0,
-                last: place + 1 == pinned.len(),
+                first: !custom || place == 0,
+                last: !custom || place + 1 == pinned.len(),
             },
             None => PinMenu::Unpinned,
         })

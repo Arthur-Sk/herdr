@@ -2219,6 +2219,11 @@ impl ClientShellState {
                     self.set_sidebar_section_from_row(mouse.row, outcome);
                     return;
                 }
+                // The pins' order is named on a rule, which may be the section's top one.
+                if super::contains(self.hits.pinned_sort_toggle, point) {
+                    self.toggle_pinned_sort(outcome);
+                    return;
+                }
                 if super::contains(self.hits.sidebar_pinned_divider, point) {
                     let now = std::time::Instant::now();
                     let double_click = self
