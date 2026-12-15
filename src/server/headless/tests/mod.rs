@@ -8244,6 +8244,80 @@ fn claude_session_report_brings_the_transcript_question_to_the_row() {
     );
 }
 
+/// The Codex hook reports the session's thread; the server finds the thread's
+/// log under the Codex home and the agent's row learns how full its context is.
+#[test]
+fn codex_session_report_brings_the_logged_context_to_the_row() {
+    let (writer, _control_rx, _render_rx) = test_client_writer();
+    let (mut server, pane_id) = completion_guard_server(writer);
+    let public_pane_id = server.app.public_pane_id(0, pane_id).unwrap();
+    let terminal_id = server.app.state.workspaces[0].tabs[0].panes[&pane_id]
+        .attached_terminal_id
+        .clone();
+    server.handle_internal_event_with_forwarding(AppEvent::AgentProcessDetected {
+        pane_id,
+        agent: crate::detect::Agent::Codex,
+        observed_at: Instant::now(),
+    });
+    let thread = "01a274d8-eb07-7582-a23f-aa8b518175df";
+    let codex_home = std::env::temp_dir().join(format!(
+        "herdr-codex-home-{}-{}",
+        std::process::id(),
+        line!()
+    ));
+    let log = codex_home.join(format!(
+        "sessions/2026/12/14/rollout-2026-12-14T15-58-22-{thread}.jsonl"
+    ));
+    std::fs::create_dir_all(log.parent().unwrap()).unwrap();
+    std::fs::write(
+        &log,
+        concat!(
+            r#"{"type":"turn_context","payload":{"turn_id":"t1","model":"gpt-6.3-astra"}}"#,
+            "\n",
+            r#"{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"total_tokens":152108},"model_context_window":258400},"rate_limits":null}}"#,
+            "\n"
+        ),
+    )
+    .unwrap();
+    server.app.agent_insight.codex_home = Some(codex_home.clone());
+    completion_guard_api_report(
+        &mut server,
+        api::schema::Method::PaneReportAgentSession(api::schema::PaneReportAgentSessionParams {
+            pane_id: public_pane_id,
+            source: "herdr:codex".into(),
+            agent: "codex".into(),
+            seq: None,
+            agent_session_id: Some(thread.into()),
+            agent_session_path: None,
+            session_start_source: None,
+            resume_argv: None,
+            agent_pid: None,
+        }),
+    );
+
+    assert!(server.app.agent_insight_deadline().is_some());
+    assert!(server
+        .app
+        .refresh_agent_insights(Instant::now() + Duration::from_secs(1)));
+    let tokens = server
+        .app
+        .agent_insight_tokens(&server.app.state.terminals[&terminal_id], "[]", None)
+        .into_iter()
+        .collect::<std::collections::HashMap<_, _>>();
+    std::fs::remove_dir_all(&codex_home).ok();
+    assert_eq!(
+        tokens,
+        [
+            (crate::agent_insight::CONTEXT_TOKEN, "152108"),
+            (crate::agent_insight::CONTEXT_WINDOW_TOKEN, "258400"),
+            (crate::agent_insight::MODEL_TOKEN, "gpt-6.3-astra"),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+        .collect()
+    );
+}
+
 fn api_result(server: &mut HeadlessServer, method: api::schema::Method) -> serde_json::Value {
     let (respond_to, response_rx) = std::sync::mpsc::channel();
     server.handle_api_request_with_shutdown_check(api::ApiRequestMessage {

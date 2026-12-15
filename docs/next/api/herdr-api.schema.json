@@ -7173,10 +7173,19 @@
           "type": "object"
         },
         "AgentInsightInfo": {
-          "description": "Read-only facts the server reads from a Claude session's transcript tail.",
+          "description": "Read-only facts the server reads from a Claude session's transcript tail,\nor from a Codex session's log.",
           "properties": {
             "context_tokens": {
               "description": "Tokens in the context window after the last reply.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "context_window": {
+              "description": "The size of the context window, when the session's log records it\n(Codex).",
               "format": "uint64",
               "minimum": 0,
               "type": [

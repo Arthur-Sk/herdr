@@ -1,8 +1,9 @@
 //! Keeps what each Claude terminal's transcript says fresh (see
 //! `crate::agent_insight`): the server wakes every couple of seconds while a
 //! Claude agent runs, rereads only transcripts that changed, and reports a
-//! change so clients get a new snapshot. The logins' usage records and the
-//! Codex CLI's session logs are reread on a slower cadence.
+//! change so clients get a new snapshot. A Codex terminal's own session log
+//! is kept fresh the same way (`crate::codex_context`). The logins' usage
+//! records and the Codex CLI's limits are reread on a slower cadence.
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -33,6 +34,9 @@ pub(crate) struct AgentInsightTimers {
     usage_records: UsageRecords,
     usage_records_read_at: Option<Instant>,
     codex_limits: CodexLimitsReader,
+    /// Where Codex keeps its session logs; `$CODEX_HOME`, else `~/.codex`,
+    /// when unset.
+    pub(crate) codex_home: Option<PathBuf>,
 }
 
 impl AgentInsightTimers {
@@ -90,19 +94,19 @@ impl App {
 
     pub(crate) fn agent_insight_deadline(&self) -> Option<Instant> {
         let at = self.agent_insight.next_refresh?;
-        // The first cycle waits for a Claude agent: a server without one has
-        // nothing to wake for.
+        // The first cycle waits for a Claude or Codex agent: a server without
+        // one has nothing to wake for.
         (self.agent_insight.last_reread.is_some()
             || self
                 .state
                 .terminals
                 .values()
-                .any(|terminal| terminal.effective_agent_label() == Some("claude")))
+                .any(|terminal| is_read_agent(terminal.effective_agent_label())))
         .then_some(at)
     }
 
     /// Starts the refresh cycle; later cycles schedule themselves while a
-    /// Claude agent runs.
+    /// Claude or Codex agent runs.
     pub(crate) fn schedule_agent_insight_refresh(&mut self) {
         self.agent_insight
             .next_refresh
@@ -132,8 +136,28 @@ impl App {
         };
         let utc_offset = crate::pane_todo::cached_local_utc_offset_secs();
         let unix_now = crate::pane_todo::unix_now();
+        let codex_home = self
+            .agent_insight
+            .codex_home
+            .clone()
+            .or_else(|| crate::integration::codex_dir().ok());
         let mut any_claude = false;
+        let mut any_codex = false;
         for terminal in self.state.terminals.values_mut() {
+            let codex_session = (terminal.effective_agent_label() == Some("codex"))
+                .then(|| terminal.codex_session_id())
+                .flatten();
+            match (codex_session, codex_home.as_deref()) {
+                (Some(session_id), Some(codex_home)) => {
+                    any_codex = true;
+                    let working = terminal.state == crate::detect::AgentState::Working;
+                    changed |=
+                        terminal
+                            .codex_context
+                            .refresh(codex_home, &session_id, working, now);
+                }
+                _ => changed |= terminal.codex_context.clear(),
+            }
             let session_id = (terminal.effective_agent_label() == Some("claude"))
                 .then(|| terminal.claude_session_id())
                 .flatten();
@@ -176,14 +200,14 @@ impl App {
         {
             self.agent_insight.usage_records_read_at = Some(now);
             changed |= self.agent_insight.usage_records.refresh(&home);
-            if let Ok(codex_dir) = crate::integration::codex_dir() {
-                changed |= self.agent_insight.codex_limits.refresh(&codex_dir);
+            if let Some(codex_home) = &codex_home {
+                changed |= self.agent_insight.codex_limits.refresh(codex_home);
             }
         }
         self.agent_insight.next_refresh = if followups {
             Some(now + FOLLOWUP_EVERY)
         } else {
-            any_claude.then_some(now + REFRESH_EVERY)
+            (any_claude || any_codex).then_some(now + REFRESH_EVERY)
         };
         changed
     }
@@ -242,7 +266,7 @@ impl App {
     }
 
     /// The reserved tokens a Claude agent's row carries (see
-    /// `crate::agent_insight`).
+    /// `crate::agent_insight`), and a Codex agent's of its context.
     pub(crate) fn agent_insight_tokens(
         &self,
         terminal: &crate::terminal::TerminalState,
@@ -253,7 +277,7 @@ impl App {
 
         let state = &terminal.insight;
         if state.session_id.is_none() {
-            return Vec::new();
+            return codex_context_tokens(terminal);
         }
         let mut tokens = vec![(insight::LOGINS_TOKEN.to_owned(), logins_json.to_owned())];
         if let Some(codex_limits_json) = codex_limits_json {
@@ -296,6 +320,32 @@ impl App {
     }
 }
 
+/// The agents whose own records the server reads.
+fn is_read_agent(label: Option<&str>) -> bool {
+    matches!(label, Some("claude" | "codex"))
+}
+
+/// What a Codex agent's row carries: its context, the model's window and the
+/// model.
+fn codex_context_tokens(terminal: &crate::terminal::TerminalState) -> Vec<(String, String)> {
+    use crate::agent_insight as insight;
+
+    let Some(context) = &terminal.codex_context.context else {
+        return Vec::new();
+    };
+    let mut tokens = vec![(
+        insight::CONTEXT_TOKEN.to_owned(),
+        context.tokens.to_string(),
+    )];
+    if let Some(window) = context.window {
+        tokens.push((insight::CONTEXT_WINDOW_TOKEN.to_owned(), window.to_string()));
+    }
+    if let Some(model) = &context.model {
+        tokens.push((insight::MODEL_TOKEN.to_owned(), model.clone()));
+    }
+    tokens
+}
+
 pub(crate) fn terminal_login(terminal: &crate::terminal::TerminalState) -> Option<&str> {
     terminal
         .reported_resume()
@@ -319,12 +369,15 @@ fn holding_limit(state: &AgentInsightState) -> Option<LimitHit> {
 
 /// What the API reports of a Claude agent's transcript. As in the sidebar, a
 /// working agent neither waits for the person nor is held by a limit, and a
-/// limit that holds the agent outranks its question.
+/// limit that holds the agent outranks its question. Of a Codex agent, only
+/// its context and model.
 pub(crate) fn agent_insight_info(
     terminal: &crate::terminal::TerminalState,
 ) -> Option<AgentInsightInfo> {
     let state = &terminal.insight;
-    state.session_id.as_ref()?;
+    if state.session_id.is_none() {
+        return codex_insight_info(terminal);
+    }
     let working = terminal.state == crate::detect::AgentState::Working;
     let limit = holding_limit(state).filter(|_| !working);
     Some(AgentInsightInfo {
@@ -346,6 +399,7 @@ pub(crate) fn agent_insight_info(
         }),
         login: terminal_login(terminal).map(str::to_owned),
         context_tokens: state.insight.context_tokens,
+        context_window: None,
         model: state.insight.model.clone(),
         resume_argv: terminal.reported_resume().map(|resume| resume.argv.clone()),
         stopped_at: state
@@ -354,6 +408,21 @@ pub(crate) fn agent_insight_info(
             .as_ref()
             .and_then(|message| message.at)
             .filter(|_| !working),
+    })
+}
+
+fn codex_insight_info(terminal: &crate::terminal::TerminalState) -> Option<AgentInsightInfo> {
+    let context = terminal.codex_context.context.as_ref()?;
+    Some(AgentInsightInfo {
+        waiting_for_human: false,
+        excerpt: None,
+        limit: None,
+        login: None,
+        context_tokens: Some(context.tokens),
+        context_window: context.window,
+        model: context.model.clone(),
+        resume_argv: None,
+        stopped_at: None,
     })
 }
 

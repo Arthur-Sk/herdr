@@ -1,6 +1,7 @@
 //! What the server tells about a Claude agent through reserved tokens (see
 //! `crate::agent_insight`): whether its last message asks the person, a limit
-//! that holds it, how full its context is, its login and model.
+//! that holds it, how full its context is, its login and model. Of a Codex
+//! agent it tells only its context, the window and the model.
 
 use crate::agent_insight::{self as insight, LimitHit, LoginStatus};
 use crate::codex_limits::CodexLimits;
@@ -12,6 +13,9 @@ pub(super) const CONTEXT_SHOWN_FROM: u64 = 200_000;
 pub(super) const CONTEXT_LARGE_FROM: u64 = 250_000;
 /// From this many the count stands out.
 pub(super) const CONTEXT_WARN_FROM: u64 = 350_000;
+/// With a known window (Codex) the row always shows the count, and it stands
+/// out from this share of the window.
+const WINDOW_WARN_FROM_PERCENT: u64 = 80;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(super) struct AgentInsightView {
@@ -21,6 +25,8 @@ pub(super) struct AgentInsightView {
     pub(super) limit: Option<LimitHit>,
     pub(super) continue_after_reset: bool,
     pub(super) context: Option<u64>,
+    /// The size of the context window, when the agent's log records it.
+    pub(super) context_window: Option<u64>,
     pub(super) model: Option<String>,
     pub(super) login: Option<String>,
     pub(super) excerpt: Option<String>,
@@ -49,6 +55,9 @@ impl AgentInsightView {
                 .filter(|hit| !working && hit.holds_at(now)),
             continue_after_reset: token(insight::CONTINUE_TOKEN).is_some(),
             context: token(insight::CONTEXT_TOKEN).and_then(|value| value.parse().ok()),
+            context_window: token(insight::CONTEXT_WINDOW_TOKEN)
+                .and_then(|value| value.parse().ok())
+                .filter(|window| *window > 0),
             model: token(insight::MODEL_TOKEN).map(str::to_owned),
             login: token(insight::LOGIN_TOKEN).map(str::to_owned),
             excerpt: token(insight::EXCERPT_TOKEN).map(str::to_owned),
@@ -63,10 +72,33 @@ impl AgentInsightView {
         self.asks && self.limit.is_none()
     }
 
-    /// The agent waits with a large context: worth a /compact.
+    /// A Claude agent waits with a large context: worth a /compact.
     pub(super) fn compactable(&self) -> bool {
-        self.context
-            .is_some_and(|tokens| tokens >= CONTEXT_LARGE_FROM)
+        self.known
+            && self
+                .context
+                .is_some_and(|tokens| tokens >= CONTEXT_LARGE_FROM)
+    }
+
+    /// From how many tokens the row shows the count, and from how many it
+    /// stands out. A Claude agent shows a large context only; an agent read
+    /// for its context alone (Codex) always shows it, and with a known window
+    /// it stands out from a share of that.
+    pub(super) fn context_levels(&self) -> (u64, u64) {
+        let shown_from = if self.known { CONTEXT_SHOWN_FROM } else { 0 };
+        let warn_from = self.context_window.map_or(CONTEXT_WARN_FROM, |window| {
+            window * WINDOW_WARN_FROM_PERCENT / 100
+        });
+        (shown_from, warn_from)
+    }
+
+    /// "ctx 212k", or "ctx 130k/258k" with a known window.
+    pub(super) fn context_label(&self) -> Option<String> {
+        let tokens = self.context?;
+        Some(match self.context_window {
+            Some(window) => format!("ctx {}/{}", format_tokens(tokens), format_tokens(window)),
+            None => format!("ctx {}", format_tokens(tokens)),
+        })
     }
 }
 
@@ -142,9 +174,11 @@ pub(super) fn short_login(login: &str) -> &str {
     login.strip_prefix("claude-").unwrap_or(login)
 }
 
-/// "claude-opus-5-5" → "opus 5.5".
+/// "claude-opus-5-5" → "opus 5.5"; another vendor's model stays as named.
 pub(super) fn short_model(model: &str) -> String {
-    let model = model.strip_prefix("claude-").unwrap_or(model);
+    let Some(model) = model.strip_prefix("claude-") else {
+        return model.to_owned();
+    };
     let mut parts = model.split('-').collect::<Vec<_>>();
     // Date suffixes ("20250514") carry nothing a person picks by.
     parts.retain(|part| !(part.len() >= 8 && part.chars().all(|c| c.is_ascii_digit())));
@@ -255,6 +289,59 @@ mod tests {
         assert_eq!(short_login("claude"), "claude");
         assert_eq!(format_tokens(212_345), "212k");
         assert_eq!(format_tokens(1_250_000), "1.2M");
+        assert_eq!(short_model("gpt-6.3-astra"), "gpt-6.3-astra");
+    }
+
+    fn agent_with(tokens: &[(&str, &str)]) -> ClientShellAgent {
+        ClientShellAgent {
+            pane_id: "w1:p1".into(),
+            workspace_id: "w1".into(),
+            tab_id: "w1:t1".into(),
+            name: None,
+            display_agent: None,
+            agent: Some("codex".into()),
+            title: None,
+            terminal_title: None,
+            terminal_title_stripped: None,
+            agent_status: crate::api::schema::AgentStatus::Idle,
+            state_change_seq: 0,
+            state_labels: Vec::new(),
+            tokens: tokens
+                .iter()
+                .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+                .collect(),
+            focused: false,
+        }
+    }
+
+    #[test]
+    fn a_known_window_sets_the_levels_and_the_label() {
+        let codex = AgentInsightView::of(&agent_with(&[
+            (insight::CONTEXT_TOKEN, "152108"),
+            (insight::CONTEXT_WINDOW_TOKEN, "258400"),
+            (insight::MODEL_TOKEN, "gpt-6.3-astra"),
+        ]));
+        assert!(!codex.known);
+        assert_eq!(codex.context_levels(), (0, 206_720));
+        assert_eq!(codex.context_label().as_deref(), Some("ctx 152k/258k"));
+        assert!(!codex.compactable());
+
+        let claude = AgentInsightView::of(&agent_with(&[
+            (insight::LOGINS_TOKEN, "[]"),
+            (insight::CONTEXT_TOKEN, "260000"),
+        ]));
+        assert_eq!(
+            claude.context_levels(),
+            (CONTEXT_SHOWN_FROM, CONTEXT_WARN_FROM)
+        );
+        assert_eq!(claude.context_label().as_deref(), Some("ctx 260k"));
+        assert!(claude.compactable());
+
+        let large_codex = AgentInsightView::of(&agent_with(&[
+            (insight::CONTEXT_TOKEN, "300000"),
+            (insight::CONTEXT_WINDOW_TOKEN, "1000000"),
+        ]));
+        assert!(!large_codex.compactable());
     }
 
     #[test]

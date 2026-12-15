@@ -358,7 +358,8 @@ pub struct AgentInfo {
     pub revision: u64,
 }
 
-/// Read-only facts the server reads from a Claude session's transcript tail.
+/// Read-only facts the server reads from a Claude session's transcript tail,
+/// or from a Codex session's log.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 pub struct AgentInsightInfo {
     /// The session's waiting record says the agent's last turn waits for the
@@ -376,6 +377,10 @@ pub struct AgentInsightInfo {
     /// Tokens in the context window after the last reply.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context_tokens: Option<u64>,
+    /// The size of the context window, when the session's log records it
+    /// (Codex).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub context_window: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     /// The argv that resumes the session under its login.

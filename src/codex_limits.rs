@@ -96,7 +96,14 @@ fn read_log(path: &Path) -> Option<CodexLimits> {
 }
 
 /// A log's size and modification time.
-type Stamp = (u64, SystemTime);
+pub(crate) type Stamp = (u64, SystemTime);
+
+/// Every session log under `codex_home`, with its stamp.
+pub(crate) fn session_logs(codex_home: &Path) -> Vec<(PathBuf, Stamp)> {
+    let mut logs = Vec::new();
+    find_logs(&codex_home.join("sessions"), LOG_DIR_DEPTH, &mut logs);
+    logs
+}
 
 fn find_logs(dir: &Path, depth: usize, logs: &mut Vec<(PathBuf, Stamp)>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -142,8 +149,7 @@ impl CodexLimitsReader {
     /// Rereads the logs under `codex_home` that changed. True when the limits
     /// changed.
     pub(crate) fn refresh(&mut self, codex_home: &Path) -> bool {
-        let mut found = Vec::new();
-        find_logs(&codex_home.join("sessions"), LOG_DIR_DEPTH, &mut found);
+        let mut found = session_logs(codex_home);
         found.sort_by(|(left_path, left), (right_path, right)| {
             right.1.cmp(&left.1).then_with(|| right_path.cmp(left_path))
         });

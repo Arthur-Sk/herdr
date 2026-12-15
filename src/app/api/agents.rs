@@ -1024,6 +1024,28 @@ mod tests {
     }
 
     #[test]
+    fn agent_get_reports_a_codex_agents_context_and_model_only() {
+        let agent = agent_json(&mut app_with_agent(), |terminal| {
+            terminal.set_detected_state(Some(Agent::Codex), AgentState::Idle);
+            terminal.codex_context.context = Some(crate::codex_context::CodexContext {
+                tokens: 152_108,
+                window: Some(258_400),
+                model: Some("gpt-6.3-astra".into()),
+            });
+        });
+
+        assert_eq!(
+            agent["insight"],
+            serde_json::json!({
+                "waiting_for_human": false,
+                "context_tokens": 152_108,
+                "context_window": 258_400,
+                "model": "gpt-6.3-astra",
+            })
+        );
+    }
+
+    #[test]
     fn agent_get_reports_an_expired_login_without_a_reset() {
         let agent = agent_json(&mut app_with_agent(), |terminal| {
             terminal.set_detected_state(Some(Agent::Claude), AgentState::Idle);

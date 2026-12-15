@@ -168,6 +168,8 @@ pub struct TerminalState {
     pub pin: Option<TerminalPin>,
     /// What the transcript of the Claude session here says (fork).
     pub(crate) insight: crate::agent_insight::AgentInsightState,
+    /// How full the context of the Codex session here is (fork).
+    pub(crate) codex_context: crate::codex_context::CodexContextState,
     /// An exit the person asked for and what follows it (fork).
     pub(crate) pending_agent_exit: Option<crate::agent_insight::PendingAgentExit>,
 }
@@ -227,6 +229,7 @@ impl TerminalState {
             todo: None,
             pin: None,
             insight: Default::default(),
+            codex_context: Default::default(),
             pending_agent_exit: None,
         }
     }
@@ -1957,9 +1960,18 @@ impl TerminalState {
     }
 
     pub(crate) fn claude_session_id(&self) -> Option<String> {
+        self.agent_session_id("claude")
+    }
+
+    /// The id of the Codex thread this terminal runs or last ran.
+    pub(crate) fn codex_session_id(&self) -> Option<String> {
+        self.agent_session_id("codex")
+    }
+
+    fn agent_session_id(&self, agent_label: &str) -> Option<String> {
         self.current_session_identity_for_persistence()
             .filter(|(_, agent, kind, _)| {
-                agent == "claude" && *kind == crate::agent_resume::AgentSessionRefKind::Id
+                agent == agent_label && *kind == crate::agent_resume::AgentSessionRefKind::Id
             })
             .map(|(_, _, _, value)| value)
     }

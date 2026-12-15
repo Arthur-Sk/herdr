@@ -23,6 +23,7 @@ mod checksum;
 mod cli;
 mod client;
 mod closed_agents;
+mod codex_context;
 mod codex_limits;
 mod config;
 mod copy_mode;

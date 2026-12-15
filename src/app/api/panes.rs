@@ -1622,6 +1622,9 @@ impl App {
         if let Some((session_id, path)) = claude_transcript.filter(|_| applied) {
             self.note_agent_transcript(ws_idx, pane_id, &session_id, path.into());
         }
+        if applied && agent_label == "codex" {
+            self.schedule_agent_insight_refresh();
+        }
         self.report_agent_resume(
             id,
             ws_idx,
@@ -1688,6 +1691,9 @@ impl App {
             report_is_newer && self.session_report_applied(ws_idx, pane_id, session_ref.as_ref());
         if let Some((session_id, path)) = claude_transcript.filter(|_| applied) {
             self.note_agent_transcript(ws_idx, pane_id, &session_id, path.into());
+        }
+        if applied && agent_label == "codex" {
+            self.schedule_agent_insight_refresh();
         }
         self.report_agent_resume(
             id,

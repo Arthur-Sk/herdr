@@ -1,6 +1,7 @@
 //! The card a Claude agent's row shows while the pointer rests on it: what the
 //! agent is, its login, model and context, a limit that holds it, and the end
 //! of its last message, so a person sees why it waits without switching to it.
+//! A Codex agent's card shows its model and context.
 //! It only shows; answering happens in the agent's own tab.
 
 use std::time::{Duration, Instant};
@@ -77,7 +78,8 @@ impl ClientShellState {
 }
 
 /// Draws the card beside `row`. None when there is nothing to show: the agent
-/// is not a Claude session the server reads, or the screen has no room.
+/// is neither a Claude session the server reads nor one whose context it
+/// knows, or the screen has no room.
 pub(super) fn render_agent_card(
     buffer: &mut Buffer,
     row: Rect,
@@ -86,7 +88,7 @@ pub(super) fn render_agent_card(
     palette: &Palette,
 ) -> Option<Rect> {
     let insight = AgentInsightView::of(agent);
-    if !insight.known {
+    if !insight.known && insight.context.is_none() {
         return None;
     }
     let screen = buffer.area;
@@ -147,8 +149,8 @@ fn card_lines(
     if let Some(model) = &insight.model {
         meta.push(view::short_model(model));
     }
-    if let Some(context) = insight.context {
-        meta.push(format!("ctx {}", view::format_tokens(context)));
+    if let Some(context) = insight.context_label() {
+        meta.push(context);
     }
     if let Some(status) = login_status {
         if let Some(percent) = status.five_hour_percent {

@@ -5,6 +5,8 @@
 //! and hands the result to the TUI as reserved agent tokens, so the frozen
 //! client-shell codec is unchanged, and to API clients as `AgentInfo.insight`.
 //!
+//! A Codex agent's context rides on the same tokens (`crate::codex_context`).
+//!
 //! Also here: the Claude logins this machine has (`~/.claude` and every
 //! `~/.claude-<id>` with credentials, run as `claude` / `claude-<id>`) and what
 //! a status line recorded about their rate limits; the Codex CLI's limits ride
@@ -20,6 +22,8 @@ pub(crate) const QUESTION_TOKEN: &str = "herdr.question";
 pub(crate) const EXCERPT_TOKEN: &str = "herdr.excerpt";
 /// Tokens in the agent's context window after its last reply.
 pub(crate) const CONTEXT_TOKEN: &str = "herdr.context";
+/// The size of that window, when the agent's own log records it (Codex).
+pub(crate) const CONTEXT_WINDOW_TOKEN: &str = "herdr.context_window";
 /// The model of the agent's last reply.
 pub(crate) const MODEL_TOKEN: &str = "herdr.model";
 /// The command the agent runs under: `claude` or `claude-<id>`.
@@ -40,10 +44,11 @@ pub(crate) const RESUME_TOKEN: &str = "herdr.resume";
 pub(crate) const STOPPED_AT_TOKEN: &str = "herdr.stopped_at";
 
 /// Every token above, which only the server may set.
-pub(crate) const ALL_TOKENS: [&str; 11] = [
+pub(crate) const ALL_TOKENS: [&str; 12] = [
     QUESTION_TOKEN,
     EXCERPT_TOKEN,
     CONTEXT_TOKEN,
+    CONTEXT_WINDOW_TOKEN,
     MODEL_TOKEN,
     LOGIN_TOKEN,
     LOGINS_TOKEN,

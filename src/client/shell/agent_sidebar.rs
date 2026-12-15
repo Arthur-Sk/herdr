@@ -1254,7 +1254,7 @@ pub(super) fn age_label(seconds: u64) -> String {
 
 /// The one badge at the right end of an agent row, the most pressing first:
 /// when a limit lifts ("⏸ 18:30", "⏸" alone when unknown), a TODO reminder ("◷ Thu 09:00"), a large
-/// context ("212k").
+/// context ("212k"; a Codex agent's always).
 fn row_badge(row: &AgentRow, palette: &Palette) -> Option<(String, ratatui::style::Color)> {
     use super::agent_insight_view as view;
 
@@ -1268,11 +1268,9 @@ fn row_badge(row: &AgentRow, palette: &Palette) -> Option<(String, ratatui::styl
     if let Some(reminder) = row.todo.as_ref().and_then(|todo| todo.reminder.as_deref()) {
         return Some((format!("◷ {reminder} "), todo_mark_color(palette)));
     }
-    let context = row
-        .insight
-        .context
-        .filter(|tokens| *tokens >= view::CONTEXT_SHOWN_FROM)?;
-    let color = if context >= view::CONTEXT_WARN_FROM {
+    let (shown_from, warn_from) = row.insight.context_levels();
+    let context = row.insight.context.filter(|tokens| *tokens >= shown_from)?;
+    let color = if context >= warn_from {
         palette.peach
     } else {
         palette.overlay0
