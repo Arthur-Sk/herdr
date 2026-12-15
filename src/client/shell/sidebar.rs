@@ -171,7 +171,7 @@ pub(crate) fn render_collapsed_sidebar(
             &format!("{:<2}", index + 1),
             if todo {
                 Style::default()
-                    .fg(palette.mauve)
+                    .fg(super::agent_sidebar::todo_mark_color(palette))
                     .add_modifier(Modifier::BOLD)
             } else {
                 Style::default().fg(if agent.focused {

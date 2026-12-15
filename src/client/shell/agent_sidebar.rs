@@ -53,7 +53,23 @@ pub(super) fn agent_todo(agent: &crate::protocol::ClientShellAgent) -> Option<Ag
     Some(AgentRowTodo { reminder })
 }
 
-/// Background of a TODO row: the palette's mauve mixed into the sidebar
+/// The colour of the TODO mark, apart from every other mark: a pale red, a
+/// deeper one on light themes, the terminal's light red without RGB colours.
+pub(super) fn todo_mark_color(palette: &Palette) -> ratatui::style::Color {
+    use ratatui::style::Color;
+
+    match palette.text {
+        Color::Rgb(r, g, b) if luminance(r, g, b) < 128 => Color::Rgb(190, 90, 90),
+        Color::Rgb(..) => Color::Rgb(230, 150, 150),
+        _ => Color::LightRed,
+    }
+}
+
+fn luminance(r: u8, g: u8, b: u8) -> u32 {
+    (299 * u32::from(r) + 587 * u32::from(g) + 114 * u32::from(b)) / 1000
+}
+
+/// Background of a TODO row: the TODO mark's colour mixed into the sidebar
 /// background, stronger on the focused row.
 pub(super) fn todo_row_bg(palette: &Palette, focused: bool) -> ratatui::style::Color {
     use ratatui::style::Color;
@@ -65,7 +81,7 @@ pub(super) fn todo_row_bg(palette: &Palette, focused: bool) -> ratatui::style::C
             _ => None,
         })
         .unwrap_or((30, 30, 46));
-    let Color::Rgb(r, g, b) = palette.mauve else {
+    let Color::Rgb(r, g, b) = todo_mark_color(palette) else {
         return palette.surface1;
     };
     let amount = if focused { 0.40 } else { 0.24 };
@@ -558,7 +574,7 @@ fn render_direction_row(
             1,
             "▌",
             Style::default()
-                .fg(palette.mauve)
+                .fg(todo_mark_color(palette))
                 .add_modifier(Modifier::BOLD),
         );
     }
@@ -729,7 +745,7 @@ pub(super) fn render_folder_row(
             1,
             "▌",
             Style::default()
-                .fg(palette.mauve)
+                .fg(todo_mark_color(palette))
                 .add_modifier(Modifier::BOLD),
         );
     }
@@ -1124,7 +1140,9 @@ pub(super) fn render_agent_row_at(
             .style(row_style)
             .render(Rect::new(rect.x, y, rect.width, 1), buffer);
         if row.todo.is_some() {
-            let mark = row_style.fg(palette.mauve).add_modifier(Modifier::BOLD);
+            let mark = row_style
+                .fg(todo_mark_color(palette))
+                .add_modifier(Modifier::BOLD);
             put_text(buffer, rect.x, y, 1, "▌", mark);
         }
         if let Some((badge, color)) = badge {
@@ -1248,7 +1266,7 @@ fn row_badge(row: &AgentRow, palette: &Palette) -> Option<(String, ratatui::styl
         return Some((badge, palette.peach));
     }
     if let Some(reminder) = row.todo.as_ref().and_then(|todo| todo.reminder.as_deref()) {
-        return Some((format!("◷ {reminder} "), palette.mauve));
+        return Some((format!("◷ {reminder} "), todo_mark_color(palette)));
     }
     let context = row
         .insight
