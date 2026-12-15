@@ -113,6 +113,10 @@ pub(super) struct ShellHitMap {
     pub(super) agent_sort_toggle: Rect,
     /// The pinned section's order on the rule above its pins; a click switches it.
     pub(super) pinned_sort_toggle: Rect,
+    /// The lines of the pinned section.
+    pub(super) pinned_section: Rect,
+    /// The rows of the pins under the head, top down.
+    pub(super) pins: Vec<(Rect, String)>,
     pub(super) sidebar_divider: Rect,
     /// The part of the sidebar the spaces and the agents share, under its top.
     pub(super) sidebar_sections: Rect,
@@ -301,6 +305,12 @@ pub(super) enum ClientChromeDrag {
     Folder {
         path: String,
         target: Option<FolderMove>,
+    },
+    /// A pinned agent's row, to the place among the pins `index` names;
+    /// None outside the pinned section.
+    Pin {
+        pane_id: String,
+        index: Option<usize>,
     },
     PaneSplit {
         hit: PaneSplitHit,
@@ -1176,6 +1186,8 @@ pub(crate) struct ClientShellState {
     /// Words the sidebar's spaces and agents are filtered by.
     pub(super) sidebar_filter: String,
     pub(super) agent_press: Option<ClientAgentPress>,
+    /// A press on a pin's row: a drag moves the pin among the others.
+    pub(super) pin_press: Option<ClientAgentPress>,
     /// Where the pointer is while a space, agent or folder is dragged.
     pub(super) drag_pointer: Option<(u16, u16)>,
     /// Workspace ids of the last snapshot: folders forget only spaces seen
@@ -1383,6 +1395,7 @@ impl ClientShellState {
             sidebar_filter: preferences.folders.filter.clone(),
             folders: preferences.folders,
             agent_press: None,
+            pin_press: None,
             drag_pointer: None,
             folder_seen_workspaces: HashSet::new(),
             layout_base: None,

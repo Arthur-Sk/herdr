@@ -74,6 +74,7 @@ impl ClientShellState {
             sidebar_section_split: self.sidebar_section_split,
             sidebar_section_split_manual: self.sidebar_section_split_manual,
             sidebar_pinned_share: self.sidebar_pinned_share,
+            pin_drag: render::pin_drag(self.chrome_drag.as_ref()),
             spaces_collapsed: self.spaces_collapsed,
             tab_drag_insert_index: None,
             selected_workspace_id: self
@@ -247,6 +248,7 @@ impl ClientShellState {
                 sidebar_section_split: self.sidebar_section_split,
                 sidebar_section_split_manual: self.sidebar_section_split_manual,
                 sidebar_pinned_share: self.sidebar_pinned_share,
+                pin_drag: render::pin_drag(self.chrome_drag.as_ref()),
                 spaces_collapsed: self.spaces_collapsed,
                 tab_drag_insert_index,
                 selected_workspace_id: self

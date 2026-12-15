@@ -292,6 +292,7 @@ pub(crate) fn render_sidebar(
             snapshot,
             config,
             state.sidebar_pinned_share,
+            state.pin_drag,
             hits,
         )
     } else {

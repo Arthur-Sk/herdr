@@ -1290,6 +1290,16 @@ impl ClientShellState {
                     outcome.repaint = true;
                     return;
                 }
+                Some(ClientChromeDrag::Pin { .. }) => {
+                    let index = self.pin_index_at(point);
+                    if let Some(ClientChromeDrag::Pin { index: current, .. }) =
+                        self.chrome_drag.as_mut()
+                    {
+                        *current = index;
+                    }
+                    outcome.repaint = true;
+                    return;
+                }
                 Some(ClientChromeDrag::Folder { path, .. }) => {
                     let target = self.folder_drag_target_at(&path.clone(), point);
                     if let Some(ClientChromeDrag::Folder {
@@ -1313,6 +1323,20 @@ impl ClientShellState {
                     let target = self.folder_drag_target_at(&path, point);
                     self.folder_press = None;
                     self.chrome_drag = Some(ClientChromeDrag::Folder { path, target });
+                    outcome.repaint = true;
+                }
+                return;
+            }
+            if let Some(press) = self.pin_press.as_ref() {
+                let delta = mouse
+                    .column
+                    .abs_diff(press.start_column)
+                    .max(mouse.row.abs_diff(press.start_row));
+                if delta >= 1 {
+                    let pane_id = press.pane_id.clone();
+                    let index = self.pin_index_at(point);
+                    self.pin_press = None;
+                    self.chrome_drag = Some(ClientChromeDrag::Pin { pane_id, index });
                     outcome.repaint = true;
                 }
                 return;
@@ -1379,6 +1403,7 @@ impl ClientShellState {
                 self.workspace_press = None;
                 self.tab_press = None;
                 self.agent_press = None;
+                self.pin_press = None;
                 self.folder_press = None;
                 match drag {
                     ClientChromeDrag::Agent {
@@ -1392,6 +1417,12 @@ impl ClientShellState {
                         }
                         if let Some((sibling, after)) = beside {
                             self.place_dropped_agent(&pane_id, &sibling, after, outcome);
+                        }
+                        outcome.repaint = true;
+                    }
+                    ClientChromeDrag::Pin { pane_id, .. } => {
+                        if let Some(index) = self.pin_index_at(point) {
+                            self.place_pin(&pane_id, index, outcome);
                         }
                         outcome.repaint = true;
                     }
@@ -1529,7 +1560,7 @@ impl ClientShellState {
                 self.toggle_folder(press.section, &press.path, outcome);
                 return;
             }
-            if self.agent_press.take().is_some() {
+            if self.agent_press.take().is_some() || self.pin_press.take().is_some() {
                 return;
             }
             if let Some(press) = self.workspace_press.take() {
@@ -2184,6 +2215,7 @@ impl ClientShellState {
                 let previous_pane_click = self.last_pane_click.take();
                 self.workspace_press = None;
                 self.tab_press = None;
+                self.pin_press = None;
                 self.chrome_drag = None;
                 // The toggle is painted over the agent scrollbar's last cell.
                 if super::contains(self.hits.sidebar_toggle, point) {
@@ -2471,12 +2503,21 @@ impl ClientShellState {
                     .find(|(rect, _)| super::contains(*rect, point))
                     .map(|(_, pane_id)| pane_id.clone());
                 if let Some(pane_id) = agent_pane_id {
-                    if self.sidebar_has_folders() {
-                        self.agent_press = Some(ClientAgentPress {
-                            pane_id: pane_id.clone(),
-                            start_column: mouse.column,
-                            start_row: mouse.row,
-                        });
+                    let press = ClientAgentPress {
+                        pane_id: pane_id.clone(),
+                        start_column: mouse.column,
+                        start_row: mouse.row,
+                    };
+                    // A pin's row drags among the pins, not into a folder.
+                    if self
+                        .hits
+                        .pins
+                        .iter()
+                        .any(|(rect, pin)| *pin == pane_id && super::contains(*rect, point))
+                    {
+                        self.pin_press = Some(press);
+                    } else if self.sidebar_has_folders() {
+                        self.agent_press = Some(press);
                     }
                     self.push_endpoint_method(
                         crate::api::schema::Method::PaneFocus(crate::api::schema::PaneTarget {

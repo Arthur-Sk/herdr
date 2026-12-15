@@ -1,7 +1,8 @@
 //! The orders the pinned section shows its agents in (see `agent_pins`): the
 //! person's own, by name, or those that need the person first. The person's
 //! order is the pins' own on the server and stays as it is while another one
-//! is shown.
+//! is shown. A pin dragged to a new place makes the order shown, with the
+//! move, the person's own.
 
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -66,6 +67,64 @@ pub(super) fn sorted(mut pins: Vec<PinnedAgent>, sort: PinnedSort) -> Vec<String
         PinnedSort::Attention => pins.sort_by_key(|pin| pin.group),
     }
     pins.into_iter().map(|pin| pin.pane_id).collect()
+}
+
+/// `shown` with the pin `pane_id` standing at `index`; None when it stands
+/// there already or is not shown.
+pub(super) fn dropped(shown: &[String], pane_id: &str, index: usize) -> Option<Vec<String>> {
+    let from = shown.iter().position(|shown| shown == pane_id)?;
+    let to = index.min(shown.len() - 1);
+    (from != to).then(|| crate::agent_pin::moved(shown.to_vec(), from, to as i32 - from as i32))
+}
+
+/// Every pin in the person's order once the pins shown stand as in `shown`:
+/// they take the places the shown pins hold among `all`, the others keep theirs.
+pub(super) fn with_shown(all: &[String], shown: &[String]) -> Vec<String> {
+    let mut placed = shown.iter().filter(|pane_id| all.contains(pane_id));
+    all.iter()
+        .map(|pane_id| {
+            if shown.contains(pane_id) {
+                placed.next().unwrap_or(pane_id).clone()
+            } else {
+                pane_id.clone()
+            }
+        })
+        .collect()
+}
+
+/// The pin moves (`agent.pin.set` with `move_by`) that take the pins from
+/// `from` to `to`: one when `moved` alone changed place, else one per pin
+/// out of place.
+pub(super) fn moves(from: &[String], to: &[String], moved: &str) -> Vec<(String, i32)> {
+    let without = |list: &[String], pane_id: &String| {
+        list.iter()
+            .filter(|other| *other != pane_id)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    if from == to {
+        return Vec::new();
+    }
+    let moved = moved.to_owned();
+    if without(from, &moved) == without(to, &moved) {
+        let place = |list: &[String]| list.iter().position(|other| *other == moved);
+        if let (Some(old), Some(new)) = (place(from), place(to)) {
+            return vec![(moved, new as i32 - old as i32)];
+        }
+    }
+    let mut current = from.to_vec();
+    let mut moves = Vec::new();
+    for (new, pane_id) in to.iter().enumerate() {
+        let Some(old) = current.iter().position(|other| other == pane_id) else {
+            continue;
+        };
+        if old != new {
+            let by = new as i32 - old as i32;
+            current = crate::agent_pin::moved(current, old, by);
+            moves.push((pane_id.clone(), by));
+        }
+    }
+    moves
 }
 
 /// A run of a name: numbers come before words.
@@ -213,6 +272,80 @@ mod tests {
             sorted(pins, PinnedSort::Attention),
             ["question", "limit", "done", "done-2", "working", "idle-1", "idle-2", "shell"]
         );
+    }
+
+    fn ids(ids: &[&str]) -> Vec<String> {
+        ids.iter().map(|id| (*id).to_owned()).collect()
+    }
+
+    /// The pins once the server applied `moves` to `pins` one at a time.
+    fn applied(pins: &[String], moves: &[(String, i32)]) -> Vec<String> {
+        moves.iter().fold(pins.to_vec(), |pins, (pane_id, by)| {
+            let place = pins.iter().position(|pin| pin == pane_id).unwrap();
+            crate::agent_pin::moved(pins, place, *by)
+        })
+    }
+
+    #[test]
+    fn a_dropped_pin_takes_the_place_it_is_dropped_on() {
+        let shown = ids(&["a", "b", "c", "d"]);
+        assert_eq!(dropped(&shown, "a", 2), Some(ids(&["b", "c", "a", "d"])));
+        assert_eq!(dropped(&shown, "d", 0), Some(ids(&["d", "a", "b", "c"])));
+        assert_eq!(dropped(&shown, "b", 3), Some(ids(&["a", "c", "d", "b"])));
+        // Past the last row it goes last; on its own place nothing moves.
+        assert_eq!(dropped(&shown, "a", 9), Some(ids(&["b", "c", "d", "a"])));
+        assert_eq!(dropped(&shown, "c", 2), None);
+        assert_eq!(dropped(&shown, "x", 0), None);
+        assert_eq!(dropped(&[], "a", 0), None);
+    }
+
+    #[test]
+    fn pins_not_shown_keep_their_places_in_the_persons_order() {
+        // The head, pinned by the person too, stands apart from the pins.
+        let all = ids(&["a", "head", "b", "c"]);
+        assert_eq!(
+            with_shown(&all, &ids(&["c", "a", "b"])),
+            ids(&["c", "head", "a", "b"])
+        );
+        assert_eq!(with_shown(&all, &ids(&["a", "b", "c"])), all);
+        assert_eq!(
+            with_shown(&all, &ids(&["b", "gone", "a", "c"])),
+            ids(&["b", "head", "a", "c"])
+        );
+    }
+
+    #[test]
+    fn one_pin_dropped_elsewhere_is_one_move() {
+        let pins = ids(&["a", "b", "c", "d"]);
+        assert_eq!(
+            moves(&pins, &ids(&["b", "c", "d", "a"]), "a"),
+            [("a".into(), 3)]
+        );
+        assert_eq!(
+            moves(&pins, &ids(&["d", "a", "b", "c"]), "d"),
+            [("d".into(), -3)]
+        );
+        // Two neighbours swapped: the pin the person moved is the one sent.
+        let swapped = ids(&["a", "c", "b", "d"]);
+        assert_eq!(moves(&pins, &swapped, "c"), [("c".into(), -1)]);
+        assert_eq!(moves(&pins, &swapped, "b"), [("b".into(), 1)]);
+        assert!(moves(&pins, &pins, "a").is_empty());
+    }
+
+    #[test]
+    fn any_new_order_is_reached_by_the_moves() {
+        let pins = ids(&["a", "b", "c", "d", "e"]);
+        for target in [
+            ["e", "d", "c", "b", "a"],
+            ["b", "a", "d", "c", "e"],
+            ["c", "e", "a", "d", "b"],
+            ["a", "b", "c", "e", "d"],
+        ] {
+            let target = ids(&target);
+            let moves = moves(&pins, &target, "b");
+            assert_eq!(applied(&pins, &moves), target, "{moves:?}");
+            assert!(moves.len() < pins.len(), "{moves:?}");
+        }
     }
 
     #[test]

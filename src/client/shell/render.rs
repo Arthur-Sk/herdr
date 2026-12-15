@@ -267,6 +267,8 @@ pub(super) struct ShellRenderState<'a> {
     pub(super) sidebar_section_split: f32,
     pub(super) sidebar_section_split_manual: bool,
     pub(super) sidebar_pinned_share: Option<f32>,
+    /// A pin being dragged and the place among the pins it would take.
+    pub(super) pin_drag: Option<(&'a str, usize)>,
     pub(super) spaces_collapsed: bool,
     pub(super) tab_drag_insert_index: Option<usize>,
     pub(super) selected_workspace_id: Option<&'a WorkspaceNavigationTarget>,
@@ -334,6 +336,17 @@ pub(super) fn sidebar_folder_view<'a>(
         _ => {}
     }
     view
+}
+
+/// The pin being dragged and the place among the pins it would take.
+pub(super) fn pin_drag(drag: Option<&ClientChromeDrag>) -> Option<(&str, usize)> {
+    match drag {
+        Some(ClientChromeDrag::Pin {
+            pane_id,
+            index: Some(index),
+        }) => Some((pane_id, *index)),
+        _ => None,
+    }
 }
 
 pub(super) fn render_shell(
@@ -419,6 +432,7 @@ pub(super) fn render_shell(
         hits.machines.clear();
         hits.workspaces.clear();
         hits.agents.clear();
+        hits.pins.clear();
         hits.closed_agents.clear();
         hits.endpoint_agents.clear();
         hits.tab_scroll_left = Rect::default();

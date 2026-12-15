@@ -41,23 +41,26 @@ pub(super) fn share_at_row(sidebar: Rect, row: u16) -> Option<f32> {
 /// Draws the pinned section flush with the bottom of `area` and returns the
 /// lines it takes: none when it has nothing to show. It is as high as its content
 /// within the lower half, or a dragged `share` of `area`; pins past its lines are counted.
+/// A pin being dragged (`drag`) is shown at the place it would take.
 pub(super) fn render_pinned_section(
     buffer: &mut Buffer,
     area: Rect,
     snapshot: &ClientShellSnapshot,
     config: &ClientShellConfig,
     share: Option<f32>,
+    drag: Option<(&str, usize)>,
     hits: &mut ShellHitMap,
 ) -> u16 {
     let dragged = share.map(|share| dragged_lines(area.height, share));
     let lines = dragged.unwrap_or(area.height / 2);
-    let section = PinnedSection::fit(snapshot, config, area.width, lines);
+    let section = PinnedSection::fit(snapshot, config, area.width, lines, drag);
     let height = match dragged {
         Some(lines) if section.height() > 0 => lines,
         _ => section.height(),
     };
     let mut y = area.bottom() - height;
     hits.sidebar_pinned = area;
+    hits.pinned_section = Rect::new(area.x, y, area.width, height);
     if height > 0 {
         hits.sidebar_pinned_divider = Rect::new(area.x, y, area.width, 1);
     }
@@ -65,10 +68,15 @@ pub(super) fn render_pinned_section(
         super::render::render_sidebar_rule(buffer, area.x, *y, area.width, &config.palette);
         *y += 1;
     };
-    let mut agent_line = |buffer: &mut Buffer, y: &mut u16, row: &AgentRow| {
+    let dragged_pin = drag.map(|(pane_id, _)| pane_id);
+    let mut agent_line = |buffer: &mut Buffer, y: &mut u16, row: &AgentRow, pin: bool| {
         let rect = Rect::new(area.x, *y, area.width, 1);
-        super::agent_sidebar::render_agent_row(buffer, rect, row, config);
+        let dragged = pin && dragged_pin == Some(row.pane_id.as_str());
+        super::agent_sidebar::render_agent_row_at(buffer, rect, row, 0, dragged, config);
         hits.agents.push((rect, row.pane_id.clone()));
+        if pin {
+            hits.pins.push((rect, row.pane_id.clone()));
+        }
         *y += 1;
     };
 
@@ -83,13 +91,13 @@ pub(super) fn render_pinned_section(
     }
     if let Some(row) = &section.head {
         rule(buffer, &mut y);
-        agent_line(buffer, &mut y, row);
+        agent_line(buffer, &mut y, row, false);
     }
     if let Some(shown) = section.shown_pins {
         let rule_y = y;
         rule(buffer, &mut y);
         for row in &section.pinned[..shown] {
-            agent_line(buffer, &mut y, row);
+            agent_line(buffer, &mut y, row, true);
         }
         if shown < section.pinned.len() {
             let more = format!(" +{} pinned", section.pinned.len() - shown);
@@ -159,6 +167,7 @@ impl PinnedSection {
         config: &ClientShellConfig,
         width: u16,
         lines: u16,
+        drag: Option<(&str, usize)>,
     ) -> Self {
         let table = LoginTable::of(snapshot, width);
         let logins = table.height(lines.saturating_sub(1));
@@ -174,7 +183,10 @@ impl PinnedSection {
             used += 2;
         }
 
-        let pinned = super::agent_pins::shown_pins(snapshot, config.pinned_sort)
+        let shown = super::agent_pins::shown_pins(snapshot, config.pinned_sort);
+        let pinned = drag
+            .and_then(|(pane_id, index)| super::pin_sort::dropped(&shown, pane_id, index))
+            .unwrap_or(shown)
             .into_iter()
             .filter_map(|pane_id| {
                 super::agent_directions::labelled_agent_row(snapshot, &pane_id, config, true)

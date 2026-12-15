@@ -490,15 +490,19 @@ impl ClientShellState {
         if !self.endpoint_offers("agent.pin.set") {
             return None;
         }
-        let pinned = super::agent_pins::pinned_by_person(self.snapshot.as_deref()?);
-        // The pins' own order moves only while the section shows it.
-        let custom = self.config.pinned_sort == super::pin_sort::PinnedSort::Custom;
-        Some(match pinned.iter().position(|pinned| pinned == pane_id) {
-            Some(place) => PinMenu::Pinned {
-                first: !custom || place == 0,
-                last: !custom || place + 1 == pinned.len(),
-            },
-            None => PinMenu::Unpinned,
+        let snapshot = self.snapshot.as_deref()?;
+        if !super::agent_pins::pinned_by_person(snapshot)
+            .iter()
+            .any(|pinned| pinned == pane_id)
+        {
+            return Some(PinMenu::Unpinned);
+        }
+        // Moves go by the order shown; the head, shown apart, has none.
+        let shown = super::agent_pins::shown_pins(snapshot, self.config.pinned_sort);
+        let place = shown.iter().position(|shown| shown == pane_id);
+        Some(PinMenu::Pinned {
+            first: place.is_none_or(|place| place == 0),
+            last: place.is_none_or(|place| place + 1 == shown.len()),
         })
     }
 
@@ -661,12 +665,8 @@ impl ClientShellState {
             ClientContextMenuAction::Unpin => {
                 self.push_endpoint_method(pin_method(pane_id, false, 0), outcome)
             }
-            ClientContextMenuAction::MovePinUp => {
-                self.push_endpoint_method(pin_method(pane_id, true, -1), outcome)
-            }
-            ClientContextMenuAction::MovePinDown => {
-                self.push_endpoint_method(pin_method(pane_id, true, 1), outcome)
-            }
+            ClientContextMenuAction::MovePinUp => self.step_pin(&pane_id, -1, outcome),
+            ClientContextMenuAction::MovePinDown => self.step_pin(&pane_id, 1, outcome),
             _ => {}
         }
     }
